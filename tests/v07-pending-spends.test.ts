@@ -241,7 +241,7 @@ describe("G6 — one versioned record, written before submission, failing closed
     addRecord(T, [{ txid: C1, vout: 0 }]);
     // FZ2: the IndexedDB part of the wipe is one transaction; run its body.
     vi.spyOn(db, "transaction").mockImplementation((async (...args: unknown[]) => (args[args.length - 1] as () => Promise<unknown>)()) as never);
-    for (const t of ["keystore", "addressBook", "txCache", "vaults", "vaultPendingTxs", "bridgeCrossings", "bridgeDepositPins"] as const) {
+    for (const t of ["keystore", "addressBook", "txCache", "vaults", "vaultPendingTxs", "bridgeCrossings", "bridgeDepositPins", "scanCheckpoints"] as const) {
       const tbl = db[t] as unknown as { clear?: () => Promise<void>; delete?: () => Promise<void> };
       if (tbl.clear) vi.spyOn(tbl, "clear").mockResolvedValue(undefined as never);
       if (tbl.delete) vi.spyOn(tbl, "delete").mockResolvedValue(undefined as never);

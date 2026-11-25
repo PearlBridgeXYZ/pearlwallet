@@ -20,7 +20,7 @@ function SectionHead({ id, kicker, children }: { id: string; kicker: string; chi
 
 const pillars = [
   { title: "You hold the keys.", text: "Your recovery phrase is created and encrypted in your browser. AES-256-GCM encryption uses a key derived with 600,000 rounds of PBKDF2-SHA256. No server receives or stores your keys." },
-  { title: "Built to resist a hostile web.", text: "Signing runs in an isolated worker. A strict content policy limits connections. The wallet locks after five idle minutes and tries to clear copied addresses from the clipboard after 60 seconds." },
+  { title: "Built to resist a hostile web.", text: "Signing runs in an isolated worker. A strict content policy limits connections. The wallet locks after 15 idle minutes and tries to clear copied addresses from the clipboard after 60 seconds." },
   { title: "Reviewed in the open.", text: "Public review reports document findings by severity and how they were handled. These are AI-assisted multi-model reviews. Their scope and limits are set out below." },
   { title: "Source you can inspect.", text: "Read the code, build it yourself, or check the SHA-256 digest GitHub provides for release assets. The source is public, so you can see what you are running." },
   { title: "An offline signing option.", text: "Download the single-file HTML build to sign on an air-gapped machine. Offline signing keeps that step separate from the device you use to connect to the network." },
@@ -62,7 +62,7 @@ export default function WalletGuide() {
       <dl className="landing-stats" aria-label="Wallet security facts">
         <div><dt>Key derivation</dt><dd>600,000-round<span>PBKDF2-SHA256</span></dd></div>
         <div><dt>Local encryption</dt><dd>AES-256-GCM<span>Encrypted on this device</span></dd></div>
-        <div><dt>Idle protection</dt><dd>5-minute auto-lock<span>After inactivity</span></dd></div>
+        <div><dt>Idle protection</dt><dd>15-minute auto-lock<span>After inactivity</span></dd></div>
         <div><dt>Published reviews</dt><dd>36 public review reports<span>AI-assisted · v0.1.0–v0.4.3</span></dd></div>
       </dl>
 

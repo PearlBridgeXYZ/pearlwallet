@@ -27,7 +27,11 @@ export default defineConfig({
   plugins: [react()],
   define: {
     __BUILD_GIT_SHA__: JSON.stringify(gitSha()),
-    __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+    // Reproducible builds: SOURCE_DATE_EPOCH (e.g. the commit time) pins
+    // the stamp, so the same commit always yields byte-identical files.
+    __BUILD_TIME__: JSON.stringify(
+      (process.env.SOURCE_DATE_EPOCH ? new Date(Number(process.env.SOURCE_DATE_EPOCH) * 1000) : new Date()).toISOString(),
+    ),
     // Build-time flag the bundle can branch on. The offline build flips
     // `import CryptoWorker from "./worker?worker"` over to
     // `./worker?worker&inline` via the alias below — the constant is

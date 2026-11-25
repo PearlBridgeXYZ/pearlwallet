@@ -5,6 +5,7 @@ import Dexie, { type Table } from "dexie";
 import type { PearlNetwork } from "../chains/pearl/network";
 import type { EthNetwork } from "../chains/ethereum/network";
 import { sameKeystoreBlob } from "./keystore-blob";
+import type { ScanGenRecord } from "./scan-gen";
 import { clearAllEthUnknown, snapshotEthUnknown } from "../state/eth-unknown";
 import { forgetSnapshotBroadcastRecords, snapshotBroadcastRecords } from "../services/pending-spends";
 
@@ -164,6 +165,25 @@ export interface BridgeDepositPin {
   pinnedAt: number;
 }
 
+/** v0.8: persistent scan checkpoint for one address (services/
+ *  scan-checkpoint.ts). Public chain data only; bigints as strings. */
+export interface ScanCheckpointRecord {
+  /** checkpointKey(rpc trust key, address). */
+  key: string;
+  v: 1;
+  count: number;
+  anchorTxid: string;
+  anchorBlockhash: string;
+  /** [outpoint, valueGrains, scriptHex] */
+  utxos: [string, string, string][];
+  /** [outpoint, spender txid] */
+  spentBy: [string, string][];
+  noScript: string[];
+  savedAt: number;
+  /** When the walk this checkpoint descends from started at index 0. */
+  fullScanAt: number;
+}
+
 export class PearlWalletDB extends Dexie {
   keystore!: Table<KeystoreRecord, "primary">;
   addressBook!: Table<AddressBookEntry, number>;
@@ -172,6 +192,7 @@ export class PearlWalletDB extends Dexie {
   vaultPendingTxs!: Table<VaultPendingTxRecord, string>;
   bridgeCrossings!: Table<BridgeCrossingRecord, string>;
   bridgeDepositPins!: Table<BridgeDepositPin, string>;
+  scanCheckpoints!: Table<ScanCheckpointRecord | ScanGenRecord, string>;
 
   constructor() {
     super("pearl-web-wallet");
@@ -208,6 +229,17 @@ export class PearlWalletDB extends Dexie {
       vaultPendingTxs: "id, vaultId, status, createdAt",
       bridgeCrossings: "id, direction, phase, createdAt",
       bridgeDepositPins: "ethAddress",
+    });
+    // v5 (v0.8): persistent scan checkpoints. New table only — additive.
+    this.version(5).stores({
+      keystore: "id",
+      addressBook: "++id, address, chain",
+      txCache: "++id, txHash, chain, ts",
+      vaults: "id, pearlAddress, createdAt",
+      vaultPendingTxs: "id, vaultId, status, createdAt",
+      bridgeCrossings: "id, direction, phase, createdAt",
+      bridgeDepositPins: "ethAddress",
+      scanCheckpoints: "key",
     });
   }
 }
@@ -265,7 +297,7 @@ export async function replaceKeystoreIfUnchanged(
 ): Promise<boolean> {
   return db.transaction(
     "rw",
-    [db.keystore, db.addressBook, db.txCache, db.vaults, db.vaultPendingTxs, db.bridgeCrossings, db.bridgeDepositPins],
+    [db.keystore, db.addressBook, db.txCache, db.vaults, db.vaultPendingTxs, db.bridgeCrossings, db.bridgeDepositPins, db.scanCheckpoints],
     async () => {
       const rec = await db.keystore.get("primary");
       if (observed === null ? rec !== undefined : !rec || !sameKeystoreBlob(rec.blob, observed)) return false;
@@ -273,6 +305,9 @@ export async function replaceKeystoreIfUnchanged(
       if (!rec || !sameWalletRecord(rec, record)) {
         await db.addressBook.clear();
         await db.txCache.clear();
+        // Scan checkpoints: public chain data, but they show which addresses
+        // this device watched.
+        await db.scanCheckpoints.clear();
         await db.vaults.clear();
         await db.vaultPendingTxs.clear();
         await db.bridgeCrossings.clear();
@@ -527,7 +562,7 @@ export async function wipeKeystore(expectedBlob?: KeystoreBlobJSON, expectedVaul
   const prlSnapshot = snapshotBroadcastRecords();
   const deleted = await db.transaction(
     "rw",
-    [db.keystore, db.addressBook, db.txCache, db.vaults, db.vaultPendingTxs, db.bridgeCrossings, db.bridgeDepositPins],
+    [db.keystore, db.addressBook, db.txCache, db.vaults, db.vaultPendingTxs, db.bridgeCrossings, db.bridgeDepositPins, db.scanCheckpoints],
     async () => {
       if (expectedBlob !== undefined) {
         const rec = await db.keystore.get("primary");
@@ -542,6 +577,9 @@ export async function wipeKeystore(expectedBlob?: KeystoreBlobJSON, expectedVaul
       await db.keystore.delete("primary");
       await db.addressBook.clear();
       await db.txCache.clear();
+      // Scan checkpoints: public chain data, but they show which addresses
+      // this device watched.
+      await db.scanCheckpoints.clear();
       // Multisig vaults + pending txs hold no key material (the cosigner
       // pubkey set is public and the PSBT carries only signatures), but
       // they do reveal vault membership + counterparties. A user issuing

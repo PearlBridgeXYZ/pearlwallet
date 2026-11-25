@@ -11,6 +11,14 @@ import { encodeTaprootAddress } from "../chains/pearl/address";
 import { useUI } from "../state/ui-store";
 import { TokenBucket, sleep, type RpcPriority } from "./rpc-limiter";
 import { memoryEpoch, onBalanceMemoryClear } from "../state/balance-memory";
+import {
+  CHECKPOINT_MIN_CONFIRMATIONS,
+  CHECKPOINT_MIN_TXS,
+  checkpointKey,
+  dropCheckpoint,
+  loadCheckpoint,
+  saveCheckpoint,
+} from "./scan-checkpoint";
 
 interface RpcResult<T> {
   jsonrpc?: string;
@@ -42,6 +50,8 @@ export interface RawTx {
   vin: RawTxVin[];
   vout: RawTxVout[];
   confirmations?: number;
+  /** Containing block (verbose result; absent for mempool txs). */
+  blockhash?: string;
   time?: number;
   blocktime?: number;
 }
@@ -61,8 +71,14 @@ const endpointUnhealthyUntil = new Map<string, number>();
 // (i.e. exactly 1 req/s gets through). That is nginx limit_req with
 // rate ≈ 1 r/s and burst ≈ 10 per client; an earlier "~4 req/s" reading
 // was the burst being spent, not the sustained rate. 503s carry no
-// Retry-After. We stay under it — 0.9 req/s, burst 8 — applied to EVERY
+// Retry-After. We stayed under it — 0.9 req/s, burst 8 — applied to EVERY
 // request including consecutive pages of one address walk.
+// v0.8: the origin limit was raised 2026-10-12 to 300 r/m (5 r/s) with
+// burst 100 per client IP. Measured live 2026-11-25: 90
+// requests at 3 r/s right after a 60-request burst → all 200. We now use
+// 2.5 req/s, burst 20: half the limit, leaving room for a second tab or
+// several wallets behind one IP. A wallet of ~40 addresses walks in about
+// 10 s instead of ~40 s.
 export interface PearlRpcTuning {
   /** Token-bucket refill rate shared by all Pearl RPC requests. */
   ratePerSec: number;
@@ -97,8 +113,8 @@ export interface PearlRpcTuning {
 const MIN_ATTEMPT_TIMEOUT_MS = 3_000;
 
 export const DEFAULT_PEARL_RPC_TUNING: Readonly<PearlRpcTuning> = Object.freeze({
-  ratePerSec: 0.9,
-  burst: 8,
+  ratePerSec: 2.5,
+  burst: 20,
   backoffBaseMs: 500,
   backoffMaxMs: 8_000,
   maxRetries: 5,
@@ -180,6 +196,13 @@ function candidateEndpoints(): string[] {
  * is a soft signal — better to take a chance on a maybe-recovered host
  * than refuse the user's request outright.
  */
+/** Identifies the endpoint set a walk reads from (custom RPC first, then
+ *  the pool). Scan checkpoints are keyed by it: data read through a custom
+ *  RPC never resumes a default-RPC walk, or the reverse. */
+export function pearlRpcTrustKey(): string {
+  return candidateEndpoints().join(" ");
+}
+
 function orderedAttempts(candidates: string[], now: number): string[] {
   const healthy: string[] = [];
   const cooled: string[] = [];
@@ -384,6 +407,16 @@ export interface PearlCallOptions {
   /** Observer for every attempt outcome (broadcast uses it to decide
    *  whether an earlier attempt may have reached the node). */
   onAttemptError?: (err: unknown) => void;
+  /** Fixed candidate list for this call (a scan pins the list it started
+   *  with, so a Settings change mid-scan can't mix endpoints into one
+   *  saved checkpoint). Default: the current override + pool. */
+  endpoints?: readonly string[];
+  /** Called with the endpoint that answered (a result or a chain-level
+   *  error). */
+  onServedBy?: (url: string) => void;
+  /** Optional request: its failure never cools the endpoint down for the
+   *  requests that matter (Send, broadcast). */
+  soft?: boolean;
 }
 
 /**
@@ -407,7 +440,7 @@ export async function callPearlRpc<T>(
   const priority = opts.priority ?? "high";
   const timeoutMs = opts.timeoutMs ?? tuning.requestTimeoutMs;
   const budgetMs = opts.retryBudgetMs ?? tuning.retryBudgetMs;
-  const attempts = orderedAttempts(candidateEndpoints(), Date.now());
+  const attempts = orderedAttempts(opts.endpoints ? [...opts.endpoints] : candidateEndpoints(), Date.now());
   let lastErr: unknown;
   for (const url of attempts) {
     // Budget = time spent in attempts + backoff sleeps. Time queued in the
@@ -423,25 +456,69 @@ export async function callPearlRpc<T>(
         : Math.max(MIN_ATTEMPT_TIMEOUT_MS, Math.min(timeoutMs, budgetMs - spent));
       const attemptStart = Date.now();
       try {
-        return await fetchOnce<T>(url, method, params, attemptTimeout, opts.signal);
+        const result = await fetchOnce<T>(url, method, params, attemptTimeout, opts.signal);
+        opts.onServedBy?.(url);
+        announce({ kind: "ok", method, rows: Array.isArray(result) ? result.length : null, at: Date.now() });
+        return result;
       } catch (err) {
         spent += Date.now() - attemptStart;
         lastErr = err;
         if (opts.signal?.aborted) throw err;
+        if (isChainLevelError(err)) {
+          opts.onServedBy?.(url);
+          // The node answered (e.g. "no history"): that is progress too.
+          announce({ kind: "ok", method, rows: null, at: Date.now() });
+        }
         opts.onAttemptError?.(err);
         // Chain answered (endpoint healthy) or the request itself is
         // wrong: surface without parking the endpoint.
         if (isChainLevelError(err) || !isRetryableSameEndpoint(err)) throw err;
+        if (err instanceof PearlRpcHttpError && (err.status === 503 || err.status === 429)) limiter.drain();
         if (attempt >= tuning.maxRetries) break;
         const delay = backoffDelayMs(attempt, err);
         if (spent + delay > budgetMs) break;
+        announce({
+          kind: "retry",
+          method,
+          attempt: attempt + 1,
+          reason: err instanceof PearlRpcHttpError ? `HTTP ${err.status}` : err instanceof PearlRpcTimeoutError ? "timeout" : "network",
+          at: Date.now(),
+        });
         await sleep(delay, opts.signal);
         spent += delay;
       }
     }
-    markEndpointUnhealthy(url, Date.now());
+    if (!opts.soft) markEndpointUnhealthy(url, Date.now());
+    announce({ kind: "failover", method, at: Date.now() });
   }
   throw lastErr ?? new Error("rpc pool exhausted");
+}
+
+// ─── Activity feed ────────────────────────────────────────────────────────
+// v0.8: every Pearl RPC answer and every retry is announced here, so a
+// waiting screen can show real progress ("1,240 transactions read") and
+// tell "slow but moving" from "stuck". Presentation only: listeners can't
+// influence a request, and a throwing listener is ignored.
+export type PearlRpcActivity =
+  | { kind: "ok"; method: string; rows: number | null; at: number }
+  | { kind: "retry"; method: string; attempt: number; reason: string; at: number }
+  | { kind: "failover"; method: string; at: number };
+const activityListeners = new Set<(a: PearlRpcActivity) => void>();
+
+/** Subscribe to Pearl RPC activity; returns the unsubscribe function. */
+export function subscribePearlRpcActivity(fn: (a: PearlRpcActivity) => void): () => void {
+  activityListeners.add(fn);
+  return () => activityListeners.delete(fn);
+}
+
+function announce(a: PearlRpcActivity): void {
+  for (const fn of activityListeners) {
+    try {
+      fn(a);
+    } catch {
+      /* presentation only */
+    }
+  }
 }
 
 async function call<T>(method: string, params: unknown[], opts?: PearlCallOptions): Promise<T> {
@@ -533,9 +610,8 @@ export async function fetchPrlBalanceGrains(
 // ─── Complete-history cache (activity reuse) ───────────────────────────
 // When a balance walk sees an address's ENTIRE history in its first page
 // (or the address has no history at all), keep those raw txs briefly so
-// the activity scan can classify them without asking the RPC again. With
-// the origin at ~1 req/s this roughly halves dashboard RPC traffic for a
-// typical wallet. Display-only consumer; never used for coin selection.
+// the activity scan can classify them without asking the RPC again. This
+// roughly halves dashboard RPC traffic for a typical wallet. Display-only consumer; never used for coin selection.
 export interface AddressHistory {
   txs: readonly RawTx[];
   at: number;
@@ -648,17 +724,152 @@ export async function fetchPrlUtxos(
     Math.max(1, opts.maxPages ?? MAX_UTXO_WALK_PAGES),
     MAX_UTXO_WALK_PAGES_HARD,
   );
-  let skip = 0;
   // Session epoch of the scan (or of this walk's start; see
-  // rememberCompleteHistory).
+  // rememberCompleteHistory). Also gates the checkpoint write.
   const epoch = opts.epoch ?? memoryEpoch();
   type Held = { valueGrains: bigint; scriptHex: string };
-  const utxo = new Map<string, Held>();
-  const seenOutputs = new Set<string>();
-  const spenders = new Map<string, string>();
+
+  // v0.8 scan checkpoint (services/scan-checkpoint.ts): the settled start
+  // of this address's history from an earlier walk. Resume reads from its
+  // last transaction (the anchor) onward; the anchor must come back first,
+  // in the same block, confirmed — otherwise the checkpoint is dropped and
+  // the address is walked from the start.
+  //
+  // A save also requires (checked in the background after the walk
+  // returns): every page and chain check answered by ONE endpoint of a
+  // list pinned for this walk; the checkpoint generation and stored wallet
+  // unchanged since the walk started (reset / wipe / replace fence it);
+  // the block of the last settled tx of every page read, and of a resumed
+  // checkpoint's anchor, on the main chain at save time
+  // (blocksOnMainChain); and the tip seen before the first page still on
+  // the main chain, at most MIN_CONFIRMATIONS-1 blocks back.
+  //
+  // Why one block per page suffices — relies on the Pearl/btcd node:
+  // searchrawtransactions answers from one address-index read (a single
+  // DB.View), lists confirmed txs in ascending block order, and fails the
+  // whole response if any tx's block is not on its main chain. So a page
+  // is one chain view, and its last settled block on the final main chain
+  // puts every settled tx of the page on that chain's ancestry. Folding is
+  // order-independent within a walk (apply: spent outputs never re-added);
+  // across a checkpoint boundary it assumes that same ascending order.
+  //
+  // Residual risk, accepted by the owner (docs/SCAN-CACHE.md): each
+  // header check proves its block was on the main chain WHEN it answered,
+  // not that all of them sit on one chain. A node that keeps flipping
+  // between deep forks during verification, or one URL fronting backends
+  // with different chain views, can still get a mixed checkpoint saved.
+  // It persists until 'Clear saved scan progress' or the 30-day full re-walk.
+  // The same bound covers wrong decoded values with truthful block
+  // hashes: the anchor check proves position, not content.
+  //
+  // Page caps (maxPages, MAX_UTXO_WALK_PAGES*) bound the requests of ONE
+  // call. With a checkpoint a later call continues where the last stopped,
+  // so a heavy address completes over several loads and a warm call can be
+  // complete (degraded:false) where a cold call with the same cap was not.
+  const endpoints = candidateEndpoints();
+  const cpKey = checkpointKey(endpoints.join(" "), address);
+  const { checkpoint: cp, generation } = await loadCheckpoint(cpKey, Date.now(), opts.signal);
+  const served = new Set<string>();
+  const callOpts = { priority: opts.priority, signal: opts.signal, endpoints, onServedBy: (u: string) => served.add(u) };
+  const chainAtStart = generation === null ? null : await chainTip(endpoints, callOpts);
+  if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("aborted");
+
+  let utxo = new Map<string, Held>();
+  let seenOutputs = new Set<string>();
+  let spenders = new Map<string, string>();
+  let droppedNoScript = 0;
+  let noScriptKeys = new Set<string>();
+  let skip = 0;
   let pageCount = 0;
   let degraded = false;
-  let droppedNoScript = 0;
+  // Checkpoint bookkeeping: `settled` leading txs (all ≥ MIN_CONFIRMATIONS
+  // deep, contiguous from index 0) have been applied; `snap` is the walk
+  // state right after them, taken when the first unsettled tx appears.
+  let resuming = false;
+  let settled = 0;
+  let settledOpen = true;
+  let anchor: { txid: string; blockhash: string } | null = null;
+  let snap: CheckpointSnap | null = null;
+  // Block of the last settled tx of every page that fed the snapshot (and
+  // of a resumed checkpoint's anchor). One page is one chain view; if its
+  // last block is on the main chain at save time, every settled tx of that
+  // page is on the final chain's ancestry. Checked before any save.
+  let pageBlocks = new Set<string>();
+  let rejectedAnchor: string | null = null;
+  let tainted = false; // a page failed a sanity check: save nothing
+  let fullScanAt = Date.now();
+
+  if (cp) {
+    resuming = true;
+    utxo = new Map(cp.utxos);
+    seenOutputs = new Set([...cp.utxos.keys(), ...cp.spentBy.keys(), ...cp.noScript]);
+    spenders = new Map(cp.spentBy);
+    noScriptKeys = new Set(cp.noScript);
+    droppedNoScript = cp.noScript.size;
+    skip = cp.count - 1;
+    settled = cp.count;
+    anchor = { txid: cp.anchorTxid, blockhash: cp.anchorBlockhash };
+    fullScanAt = cp.fullScanAt;
+  }
+  const restartFromScratch = async () => {
+    // Best-effort and never awaited: optional storage can't stall the walk.
+    // Only the row this walk rejected is dropped (not one another tab
+    // wrote meanwhile), and a later save may replace it even if longer.
+    if (cp) {
+      rejectedAnchor = cp.anchorTxid;
+      void dropCheckpoint(cpKey, cp.anchorTxid, cp.anchorBlockhash);
+    }
+    resuming = false;
+    utxo = new Map();
+    seenOutputs = new Set();
+    spenders = new Map();
+    noScriptKeys = new Set();
+    droppedNoScript = 0;
+    skip = 0;
+    pageCount = 0;
+    settled = 0;
+    settledOpen = true;
+    anchor = null;
+    snap = null;
+    pageBlocks = new Set();
+    fullScanAt = Date.now();
+  };
+
+  // Folds a run of consecutive history txs into the walk state: outputs
+  // paying the address first, then the inputs that spend them (same order
+  // the pre-checkpoint walk used per page).
+  const apply = (txs: readonly RawTx[]) => {
+    for (const tx of txs) {
+      for (const vout of tx.vout) {
+        if (!voutPaysAddress(vout, address)) continue;
+        const key = `${tx.txid}:${vout.n}`;
+        if (seenOutputs.has(key)) continue;
+        seenOutputs.add(key);
+        const scriptHex = vout.scriptPubKey.hex;
+        if (!scriptHex || !/^[0-9a-fA-F]+$/.test(scriptHex)) {
+          droppedNoScript++;
+          noScriptKeys.add(key);
+          continue;
+        }
+        // An output whose spend was already seen (listed before it, e.g.
+        // mempool txs out of dependency order) is not unspent.
+        if (spenders.has(key)) continue;
+        utxo.set(key, { valueGrains: prlToGrains(vout.value), scriptHex });
+      }
+    }
+    for (const tx of txs) {
+      for (const vin of tx.vin) {
+        if (!vin.txid || vin.vout === undefined) continue;
+        utxo.delete(`${vin.txid}:${vin.vout}`);
+        if (typeof tx.txid === "string") spenders.set(`${vin.txid}:${vin.vout}`, tx.txid.toLowerCase());
+      }
+    }
+  };
+  const takeSnap = (): CheckpointSnap => {
+    const spentBy = new Map<string, string>();
+    for (const [k, v] of spenders) if (seenOutputs.has(k)) spentBy.set(k, v);
+    return { utxos: new Map(utxo), spentBy, noScript: new Set(noScriptKeys) };
+  };
 
   while (true) {
     if (pageCount >= maxPages) {
@@ -671,14 +882,17 @@ export async function fetchPrlUtxos(
       // with backoff INSIDE call(), so the walk resumes at the same
       // `skip` with everything gathered so far intact — one busy page no
       // longer throws away the whole address.
-      page = await call<RawTx[]>("searchrawtransactions", [address, 1, skip, PAGE], {
-        priority: opts.priority,
-        signal: opts.signal,
-      });
+      page = await call<RawTx[]>("searchrawtransactions", [address, 1, skip, PAGE], callOpts);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("No information available about address")) {
+        if (resuming && pageCount === 0) {
+          // The node knows no history where the checkpoint has 100+ txs.
+          await restartFromScratch();
+          continue;
+        }
         if (pageCount === 0) {
+          if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("aborted");
           rememberCompleteHistory(address, [], epoch);
           return { utxos: [], degraded: false, droppedNoScript: 0, used: false, spentBy: new Map() };
         }
@@ -688,45 +902,103 @@ export async function fetchPrlUtxos(
       }
       throw err;
     }
-    if (!page || page.length === 0) {
-      if (pageCount === 0) rememberCompleteHistory(address, [], epoch);
-      break;
+    // Shape first, on every page (a resumed first page too): anything but
+    // an array of objects is no answer.
+    if (page !== null && page !== undefined && (!Array.isArray(page) || page.some((t) => !t || typeof t !== "object"))) {
+      throw new PearlRpcMalformedResponseError("searchrawtransactions page");
     }
-    if (pageCount === 0 && page.length < PAGE && page.length <= MAX_RPC_PAGE_LENGTH) {
-      rememberCompleteHistory(address, page, epoch);
+    if (resuming && pageCount === 0) {
+      const a = Array.isArray(page) ? page[0] : undefined;
+      if (
+        !a ||
+        page.length > MAX_RPC_PAGE_LENGTH ||
+        a.txid !== anchor!.txid ||
+        a.blockhash !== anchor!.blockhash ||
+        !(typeof a.confirmations === "number" && a.confirmations >= 1)
+      ) {
+        await restartFromScratch();
+        continue;
+      }
+    } else {
+      if (!page || page.length === 0) {
+        if (pageCount === 0) rememberCompleteHistory(address, [], epoch);
+        break;
+      }
+      if (pageCount === 0 && page.length < PAGE) {
+        rememberCompleteHistory(address, page, epoch);
+      }
+    }
+    const rawLength = page.length;
+    // More rows than requested: the walk continues, reports itself
+    // degraded, and saves nothing.
+    if (rawLength > PAGE) {
+      tainted = true;
+      degraded = true;
     }
     if (page.length > MAX_RPC_PAGE_LENGTH) {
       degraded = true;
+      tainted = true;
       page = page.slice(0, MAX_RPC_PAGE_LENGTH);
     }
+    // The verified anchor was already applied (it is the checkpoint's last tx).
+    const fresh = resuming && pageCount === 0 ? page.slice(1) : page;
 
-    for (const tx of page) {
-      for (const vout of tx.vout) {
-        if (!voutPaysAddress(vout, address)) continue;
-        const key = `${tx.txid}:${vout.n}`;
-        if (seenOutputs.has(key)) continue;
-        seenOutputs.add(key);
-        const scriptHex = vout.scriptPubKey.hex;
-        if (!scriptHex || !/^[0-9a-fA-F]+$/.test(scriptHex)) {
-          droppedNoScript++;
-          continue;
-        }
-        utxo.set(key, { valueGrains: prlToGrains(vout.value), scriptHex });
+    if (settledOpen) {
+      let j = 0;
+      while (j < fresh.length && isSettledTx(fresh[j]!, address)) j++;
+      apply(fresh.slice(0, j));
+      settled += j;
+      if (j > 0) {
+        anchor = { txid: fresh[j - 1]!.txid, blockhash: fresh[j - 1]!.blockhash! };
+        pageBlocks.add(anchor.blockhash);
       }
-    }
-    for (const tx of page) {
-      for (const vin of tx.vin) {
-        if (!vin.txid || vin.vout === undefined) continue;
-        utxo.delete(`${vin.txid}:${vin.vout}`);
-        if (typeof tx.txid === "string") spenders.set(`${vin.txid}:${vin.vout}`, tx.txid.toLowerCase());
+      if (j < fresh.length) {
+        settledOpen = false;
+        snap = takeSnap();
+        apply(fresh.slice(j));
       }
+    } else {
+      apply(fresh);
     }
 
     pageCount++;
     if (degraded) break;
-    if (page.length < PAGE) break;
-    skip += page.length;
+    if (rawLength < PAGE) break;
+    skip += rawLength;
   }
+
+  // Every applied tx was settled (history ended, or the page cap hit while
+  // still inside settled history): the final state is the prefix state.
+  if (settledOpen) snap = takeSnap();
+  if (
+    !tainted &&
+    snap &&
+    anchor &&
+    settled >= CHECKPOINT_MIN_TXS &&
+    (!cp || !resuming || settled > cp.count) &&
+    epoch === memoryEpoch() &&
+    !opts.signal?.aborted &&
+    chainAtStart !== null
+  ) {
+    if (resuming && cp) pageBlocks.add(cp.anchorBlockhash);
+    const blocks = [...pageBlocks];
+    const toSave = { count: settled, anchorTxid: anchor.txid, anchorBlockhash: anchor.blockhash, ...snap, fullScanAt };
+    // Verified and saved in the background: the result is returned now. The
+    // checks are not tied to the caller's signal; they run on the low lane
+    // through the same pinned endpoints and still count toward `served`.
+    const bg = { priority: "low" as const, endpoints, onServedBy: callOpts.onServedBy };
+    trackCheckpointSave(
+      cpKey,
+      async () => {
+        if (!(await blocksOnMainChain(blocks, bg))) return;
+        if (!(await chainUnchangedSince(chainAtStart, bg))) return;
+        if (served.size !== 1 || epoch !== memoryEpoch()) return;
+        await saveCheckpoint(cpKey, toSave, generation, Date.now(), rejectedAnchor);
+      },
+    );
+  }
+  // A cancelled walk never resolves with a result, even if the save ran.
+  if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("aborted");
 
   const out: PrlUtxo[] = [];
   for (const [key, held] of utxo) {
@@ -741,6 +1013,154 @@ export async function fetchPrlUtxos(
   const spentBy = new Map<string, string>();
   for (const [key, spender] of spenders) if (seenOutputs.has(key)) spentBy.set(key.toLowerCase(), spender);
   return { utxos: out, degraded, droppedNoScript, used: pageCount > 0, spentBy };
+}
+
+interface CheckpointSnap {
+  utxos: Map<string, { valueGrains: bigint; scriptHex: string }>;
+  spentBy: Map<string, string>;
+  noScript: Set<string>;
+}
+
+// One background verify+save per checkpoint key at a time: a Send that
+// walks while the dashboard's save is still verifying doesn't start a
+// second, duplicate verification.
+const pendingCheckpointSaves = new Map<string, Promise<void>>();
+function trackCheckpointSave(key: string, start: () => Promise<void>): void {
+  if (pendingCheckpointSaves.has(key)) return;
+  const p = start().catch(() => undefined);
+  pendingCheckpointSaves.set(key, p);
+  void p.finally(() => {
+    if (pendingCheckpointSaves.get(key) === p) pendingCheckpointSaves.delete(key);
+  });
+}
+
+/** Test hook: is a background save running for this key? */
+export function _checkpointSavePendingForTests(key: string): boolean {
+  return pendingCheckpointSaves.has(key);
+}
+
+/** Test hook: wait for background checkpoint verification + saves. */
+export async function _flushCheckpointSavesForTests(): Promise<void> {
+  while (pendingCheckpointSaves.size > 0) await Promise.all([...pendingCheckpointSaves.values()]);
+}
+
+/** True when every block is on the node's main chain now (verbose
+ *  getblockheader answers only for main-chain blocks: btcd/Pearl
+ *  handleGetBlockHeader → BlockHeightByHash). */
+async function blocksOnMainChain(blocks: readonly string[], opts: ChainCallOpts): Promise<boolean> {
+  try {
+    for (const hash of blocks) {
+      const h = await call<{ hash?: unknown; confirmations?: unknown }>("getblockheader", [hash, true], opts);
+      if (h?.hash !== hash || typeof h.confirmations !== "number" || h.confirmations < 1) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Chain tip snapshot for checkpoint consistency, reused for a few minutes
+// per endpoint list: an older snapshot only widens the window it covers.
+const CHAIN_TIP_REUSE_MS = 5 * 60 * 1000;
+const chainTipCache = new Map<string, { height: number; hash: string; at: number }>();
+const chainTipFailedUntil = new Map<string, number>();
+const CHAIN_TIP_FAIL_MS = 60_000;
+const CHAIN_TIP_BUDGET_MS = 3_000;
+
+/** Test hook. */
+export function _clearChainTipCacheForTests(): void {
+  chainTipCache.clear();
+  chainTipFailedUntil.clear();
+}
+
+type ChainCallOpts = PearlCallOptions & { endpoints: readonly string[] };
+
+/** Best block (height, hash) through `opts.endpoints`; null on any failure
+ *  (the walk then saves no checkpoint). */
+async function chainTip(endpoints: readonly string[], opts: ChainCallOpts): Promise<{ height: number; hash: string } | null> {
+  const key = endpoints.join(" ");
+  const hit = chainTipCache.get(key);
+  if (hit && Date.now() - hit.at < CHAIN_TIP_REUSE_MS) return hit;
+  // Optional: a failed read is not retried by every walk for a minute, and
+  // never holds up the first page for long.
+  if ((chainTipFailedUntil.get(key) ?? 0) > Date.now()) return null;
+  const fail = () => {
+    chainTipFailedUntil.set(key, Date.now() + CHAIN_TIP_FAIL_MS);
+    return null;
+  };
+  try {
+    // Hard deadline for the whole optional read (queue, first attempt,
+    // retries): history reading never waits longer than this for it.
+    const ctrl = new AbortController();
+    const deadline = setTimeout(() => ctrl.abort(new Error("E_TIP_DEADLINE")), CHAIN_TIP_BUDGET_MS);
+    const onOuter = () => ctrl.abort(opts.signal?.reason);
+    opts.signal?.addEventListener("abort", onOuter, { once: true });
+    let info: { blocks?: unknown; bestblockhash?: unknown };
+    try {
+      info = await call<{ blocks?: unknown; bestblockhash?: unknown }>("getblockchaininfo", [], {
+        ...opts,
+        signal: ctrl.signal,
+        soft: true,
+        retryBudgetMs: CHAIN_TIP_BUDGET_MS,
+        timeoutMs: CHAIN_TIP_BUDGET_MS,
+      });
+    } finally {
+      clearTimeout(deadline);
+      opts.signal?.removeEventListener("abort", onOuter);
+    }
+    const height = info?.blocks;
+    const hash = info?.bestblockhash;
+    if (typeof height !== "number" || !Number.isSafeInteger(height) || height < 0) return fail();
+    if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) return fail();
+    const tip = { height, hash, at: Date.now() };
+    chainTipCache.set(key, tip);
+    return tip;
+  } catch (err) {
+    if (opts.signal?.aborted) throw err;
+    return fail();
+  }
+}
+
+/** True when the block at `start.height` is still `start.hash` and the
+ *  tip has moved at most CHECKPOINT_MIN_CONFIRMATIONS-1 blocks: every tx
+ *  read with ≥ MIN_CONFIRMATIONS then sits at or below `start`, on the
+ *  chain the walk ends on. */
+async function chainUnchangedSince(start: { height: number; hash: string }, opts: ChainCallOpts): Promise<boolean> {
+  const ok = await chainUnchangedSinceUncached(start, opts);
+  // A snapshot that no longer qualifies is re-read on the next walk.
+  if (!ok) chainTipCache.delete(opts.endpoints.join(" "));
+  return ok;
+}
+
+async function chainUnchangedSinceUncached(start: { height: number; hash: string }, opts: ChainCallOpts): Promise<boolean> {
+  try {
+    const info = await call<{ blocks?: unknown }>("getblockchaininfo", [], opts);
+    const h1 = info?.blocks;
+    if (typeof h1 !== "number" || !Number.isSafeInteger(h1)) return false;
+    if (h1 < start.height || h1 - start.height > CHECKPOINT_MIN_CONFIRMATIONS - 1) return false;
+    const hash = await call<unknown>("getblockhash", [start.height], opts);
+    return hash === start.hash;
+  } catch {
+    return false;
+  }
+}
+
+/** A tx deep enough to enter a checkpoint (and to anchor one). */
+function isSettledTx(tx: RawTx, address: string): boolean {
+  // An output paying the address without a usable script stays outside the
+  // checkpoint: it is re-read every time, so a node that later returns the
+  // script makes the coin spendable again (it is not stored as dropped).
+  for (const vout of tx.vout ?? []) {
+    if (voutPaysAddress(vout, address) && !(vout.scriptPubKey.hex && /^[0-9a-fA-F]+$/.test(vout.scriptPubKey.hex))) return false;
+  }
+  return (
+    typeof tx.confirmations === "number" &&
+    tx.confirmations >= CHECKPOINT_MIN_CONFIRMATIONS &&
+    typeof tx.blockhash === "string" &&
+    /^[0-9a-f]{64}$/.test(tx.blockhash) &&
+    typeof tx.txid === "string" &&
+    /^[0-9a-f]{64}$/.test(tx.txid)
+  );
 }
 
 /**

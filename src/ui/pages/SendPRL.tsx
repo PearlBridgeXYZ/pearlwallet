@@ -3,6 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Page from "../components/Page";
 import AsciiPulse from "../components/AsciiPulse";
+import ComposeProgress from "../components/ComposeProgress";
+import { ComposeStalledError, withComposeWatchdog } from "../../services/compose-watch";
 import { useWallet } from "../../state/wallet-store";
 import { useUI } from "../../state/ui-store";
 import { validPearl } from "../../lib/validate";
@@ -60,36 +62,6 @@ interface ValidatedSend {
   max: boolean;
 }
 
-// The Pearl pool walk is serialized across receive addresses and can
-// take a few seconds on a cold sentry. A flat "Walking UTXOs…" line
-// looked frozen — users assumed the page was broken. Cycle through a
-// few status messages with a pulsing dot so it feels alive.
-function ComposingHint({ usingCache }: { usingCache: boolean }) {
-  const messages = usingCache
-    ? [
-        "Using cached coins from your dashboard…",
-        "Picking the smallest set that covers this send…",
-      ]
-    : [
-        "Walking your receive-address pool…",
-        "Reading UTXOs from the Pearl sentry…",
-        "Picking the smallest set of coins…",
-        "Almost there — a pool walk takes a few seconds.",
-      ];
-  const [idx, setIdx] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => {
-      setIdx((i) => (i + 1 < messages.length ? i + 1 : i));
-    }, 1500);
-    return () => clearInterval(t);
-  }, [messages.length]);
-  return (
-    <div role="status" className="mt-3 flex items-center gap-2 text-xs text-text-3 leading-relaxed">
-      <span className="inline-flex h-2 w-2 animate-pulse motion-reduce:animate-none rounded-full bg-accent-bg" />
-      <span>{messages[idx]}</span>
-    </div>
-  );
-}
 
 export default function SendPRL() {
   const navigate = useNavigate();
@@ -117,6 +89,8 @@ export default function SendPRL() {
   const [stage, setStage] = useState<"compose" | "preview" | "sent" | "unknown">("compose");
   const [unknownTxid, setUnknownTxid] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [scanProgress, setScanProgress] = useState<{ done: number; total: number } | null>(null);
+  const [composeStartedAt, setComposeStartedAt] = useState(() => Date.now());
   const [insufficient, setInsufficient] = useState<InsufficientFundsError | null>(null);
   const [txid, setTxid] = useState<string | null>(null);
   // Per-tx tip toggle, seeded from the Settings preference (which promises
@@ -160,85 +134,93 @@ export default function SendPRL() {
       deepWalk,
     ],
     enabled: stage === "preview" && !!validated && pool.length > 0,
-    queryFn: async ({ signal }) => {
-      // Bound to the address generation at walk START: a walk that raced
-      // an address reset can't persist its (longer) list afterwards.
-      const onDiscovered = useWallet.getState().pearlDiscoveryHandler();
-      if (validated!.max) {
-        // Send max: price the largest amount these coins can send at this
-        // fee tier and tip choice, then compose exactly that amount over
-        // the same coin set (no change output).
-        let utxos = cachedUtxos && cachedUtxos.length > 0 && !deepWalk ? cachedUtxos : null;
-        // Warnings of the walk the coins came from travel with them (the
-        // dashboard cache is only ever a complete scan).
-        let from = { degraded: false, historyIncomplete: 0 };
-        if (!utxos) {
-          const live = await loadSpendableUtxos({
-            pool,
-            changePool,
-            deriveMore,
-            onDiscovered,
-            maxPages: deepWalk ? MAX_UTXO_WALK_PAGES_HARD : undefined,
-            signal,
-          });
-          if (live.utxos.length === 0) {
-            throw new NoSpendableCoinsError(live.addressesScanned, live.pending.length, live.degraded);
+    queryFn: ({ signal: outerSignal }) =>
+      withComposeWatchdog(outerSignal, async (signal) => {
+        setComposeStartedAt(Date.now());
+        setScanProgress(null);
+        const onProgress = (p: { done: number; total: number }) => setScanProgress({ done: p.done, total: p.total });
+        // Bound to the address generation at walk START: a walk that raced
+        // an address reset can't persist its (longer) list afterwards.
+        const onDiscovered = useWallet.getState().pearlDiscoveryHandler();
+        if (validated!.max) {
+          // Send max: price the largest amount these coins can send at this
+          // fee tier and tip choice, then compose exactly that amount over
+          // the same coin set (no change output).
+          let utxos = cachedUtxos && cachedUtxos.length > 0 && !deepWalk ? cachedUtxos : null;
+          // Warnings of the walk the coins came from travel with them (the
+          // dashboard cache is only ever a complete scan).
+          let from = { degraded: false, historyIncomplete: 0 };
+          if (!utxos) {
+            const live = await loadSpendableUtxos({
+              pool,
+              changePool,
+              deriveMore,
+              onDiscovered,
+              maxPages: deepWalk ? MAX_UTXO_WALK_PAGES_HARD : undefined,
+              signal,
+              onProgress,
+            });
+            if (live.utxos.length === 0) {
+              throw new NoSpendableCoinsError(live.addressesScanned, live.pending.length, live.degraded);
+            }
+            utxos = live.utxos;
+            from = { degraded: live.degraded, historyIncomplete: live.historyIncomplete };
           }
-          utxos = live.utxos;
-          from = { degraded: live.degraded, historyIncomplete: live.historyIncomplete };
-        }
-        const max = computeMaxSendable({
-          utxos,
-          feerateSatPerVbyte: FEERATE_BY_TIER[tier],
-          includeTip: tipThisTx,
-        });
-        if (max.amountGrains <= 0n) {
-          throw new Error("E_NOTHING_TO_SEND: your spendable coins don't cover the network fee at this fee tier");
-        }
-        const composed = await composePearlSend({
-          network: pearlNetwork,
-          pool,
-          changePool,
-          deriveMore,
-          onDiscovered,
-          destination: validated!.dest,
-          amountGrains: max.amountGrains,
-          feerateSatPerVbyte: FEERATE_BY_TIER[tier],
-          includeTip: tipThisTx,
-          cachedUtxos: utxos,
-          cachedFrom: from,
-          signal,
-        });
-        return { ...composed, composedAt: Date.now(), max: max as MaxSendable | null };
-      }
-      const composed = deepWalk
-        ? await composePearlSendDeepRetry({
-            network: pearlNetwork,
-            pool,
-            changePool,
-            deriveMore,
-            onDiscovered,
-            destination: validated!.dest,
-            amountGrains: validated!.grains,
+          const max = computeMaxSendable({
+            utxos,
             feerateSatPerVbyte: FEERATE_BY_TIER[tier],
             includeTip: tipThisTx,
-            signal,
-          })
-        : await composePearlSend({
-            network: pearlNetwork,
-            pool,
-            changePool,
-            deriveMore,
-            onDiscovered,
-            destination: validated!.dest,
-            amountGrains: validated!.grains,
-            feerateSatPerVbyte: FEERATE_BY_TIER[tier],
-            includeTip: tipThisTx,
-            cachedUtxos,
-            signal,
           });
-      return { ...composed, composedAt: Date.now(), max: null as MaxSendable | null };
-    },
+          if (max.amountGrains <= 0n) {
+            throw new Error("E_NOTHING_TO_SEND: your spendable coins don't cover the network fee at this fee tier");
+          }
+          const composed = await composePearlSend({
+            network: pearlNetwork,
+            pool,
+            changePool,
+            deriveMore,
+            onDiscovered,
+            destination: validated!.dest,
+            amountGrains: max.amountGrains,
+            feerateSatPerVbyte: FEERATE_BY_TIER[tier],
+            includeTip: tipThisTx,
+            cachedUtxos: utxos,
+            cachedFrom: from,
+            signal,
+            onProgress,
+          });
+          return { ...composed, composedAt: Date.now(), max: max as MaxSendable | null };
+        }
+        const composed = deepWalk
+          ? await composePearlSendDeepRetry({
+              network: pearlNetwork,
+              pool,
+              changePool,
+              deriveMore,
+              onDiscovered,
+              destination: validated!.dest,
+              amountGrains: validated!.grains,
+              feerateSatPerVbyte: FEERATE_BY_TIER[tier],
+              includeTip: tipThisTx,
+              signal,
+              onProgress,
+            })
+          : await composePearlSend({
+              network: pearlNetwork,
+              pool,
+              changePool,
+              deriveMore,
+              onDiscovered,
+              destination: validated!.dest,
+              amountGrains: validated!.grains,
+              feerateSatPerVbyte: FEERATE_BY_TIER[tier],
+              includeTip: tipThisTx,
+              cachedUtxos,
+              signal,
+              onProgress,
+            });
+        return { ...composed, composedAt: Date.now(), max: null as MaxSendable | null };
+      }),
     // Disable react-query's own retry — we surface InsufficientFundsError
     // structurally below and want the user to drive the deep-retry.
     retry: false,
@@ -499,7 +481,9 @@ export default function SendPRL() {
             )}
           </dl>
 
-          {previewQ.isLoading && <ComposingHint usingCache={!!cachedUtxos && !deepWalk} />}
+          {previewQ.isLoading && (
+            <ComposeProgress usingCache={!!cachedUtxos && !deepWalk} progress={scanProgress} startedAt={composeStartedAt} />
+          )}
           {previewQ.isFetching && !!composed && (
             <p role="status" className="mt-2 text-xs text-text-3 leading-relaxed break-words">Refreshing UTXO selection…</p>
           )}
@@ -620,9 +604,18 @@ export default function SendPRL() {
           )}
 
           {previewQ.isError && !insufficient && !tooMany && !noCoins && !scanIncomplete && !historyIncomplete && (
-            <p className="mt-3 rounded-pb border border-danger-line bg-danger-bg p-4 text-sm leading-7 text-danger break-words [overflow-wrap:anywhere]">
-              Couldn't compose: {(previewQ.error as Error).message}
-            </p>
+            <div role="alert" className="mt-3 rounded-pb border border-danger-line bg-danger-bg p-4 text-sm leading-7 text-danger break-words [overflow-wrap:anywhere]">
+              {previewQ.error instanceof ComposeStalledError
+                ? "The Pearl network stopped answering for over a minute, so this was stopped. Nothing was signed or sent."
+                : `Couldn't compose: ${(previewQ.error as Error).message}`}{" "}
+              <button
+                className="inline-flex min-h-11 items-center underline underline-offset-4"
+                onClick={() => void previewQ.refetch()}
+                disabled={previewQ.isFetching}
+              >
+                Try again
+              </button>
+            </div>
           )}
           {composed && composed.historyIncomplete > 0 && !insufficient && (
             <div className="mt-3 rounded-pb border border-warn-line bg-warn-bg p-4 text-sm leading-7 text-warn">

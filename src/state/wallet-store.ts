@@ -24,7 +24,9 @@ import { sameKeystoreBlob } from "../storage/keystore-blob";
 // side hardcodes a different value the user sees "1:23 until lock"
 // while the wallet is already locked, which is exactly the v0.1.0
 // Low-#2 audit finding this constant addresses.
-export const AUTO_LOCK_MS = 5 * 60 * 1000;
+// v0.8: 15 minutes (was 5) — composing a send on a large
+// wallet can take minutes, and the wallet locked mid-flow.
+export const AUTO_LOCK_MS = 15 * 60 * 1000;
 
 // "initializing" is the boot state before init() has read the on-disk
 // keystore. Splash renders a placeholder for it instead of the

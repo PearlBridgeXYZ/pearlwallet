@@ -21,7 +21,7 @@ import { masterFromSeed, pearlMultisigPath } from "../src/crypto/hd";
 import { bytesToHex } from "../src/crypto/descriptor";
 import type { KeystoreBlobJSON, KeystoreRecord } from "../src/storage/db";
 
-const STORES = ["keystore", "addressBook", "txCache", "vaults", "vaultPendingTxs", "bridgeCrossings", "bridgeDepositPins"] as const;
+const STORES = ["keystore", "addressBook", "txCache", "vaults", "vaultPendingTxs", "bridgeCrossings", "bridgeDepositPins", "scanCheckpoints"] as const;
 type StoreName = (typeof STORES)[number];
 const data = new Map<StoreName, Map<string, unknown>>();
 const inTx = new AsyncLocalStorage<boolean>();
@@ -55,7 +55,7 @@ function installFakeIdb(db: Record<string, unknown>) {
     const t = db[s] as Record<string, unknown>;
     const m = () => data.get(s)!;
     vi.spyOn(t as never, "toArray" as never).mockImplementation((() => op(`${s}.toArray`, () => structuredClone([...m().values()]))) as never);
-    const key = (r: Record<string, unknown>) => String(s === "keystore" ? r.id : s === "bridgeDepositPins" ? r.ethAddress : r.id);
+    const key = (r: Record<string, unknown>) => String(s === "keystore" ? r.id : s === "bridgeDepositPins" ? r.ethAddress : s === "scanCheckpoints" ? r.key : r.id);
     vi.spyOn(t as never, "where" as never).mockImplementation(((field: string) => ({
       equals: (value: unknown) => ({ first: () => op(`${s}.where`, () => structuredClone(
         [...m().values()].find(r => (r as Record<string, unknown>)[field] === value)

@@ -250,7 +250,7 @@ async function scanPearlActivity(
     checkCurrent(cur);
     // Shared scan: if a recent balance walk already saw this address's
     // complete history (one short page, or no history), reuse it instead
-    // of spending another request against the ~1 req/s origin budget.
+    // of spending another request against the shared RPC budget.
     const known = getFreshAddressHistory(addr, HISTORY_REUSE_MAX_AGE_MS);
     if (known) return known.txs as RawTx[];
     const txs: RawTx[] = [];

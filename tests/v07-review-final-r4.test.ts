@@ -154,10 +154,10 @@ describe("S8 — too many inputs over a complete cached scan is surfaced, not re
 });
 
 describe("S12 — comments and landing copy match the code", () => {
-  it("the limiter comment states the measured ~1 req/s origin limit", () => {
+  it("the limiter comment states the current origin limit (5 req/s since 2026-10-12)", () => {
     const s = src("src/services/rpc-limiter.ts");
     expect(s).not.toMatch(/4 requests\/second/);
-    expect(s).toMatch(/about 1 request\/second sustained/);
+    expect(s).toMatch(/5 requests\/second sustained/);
   });
 
   it("the tip comment matches its default", () => {

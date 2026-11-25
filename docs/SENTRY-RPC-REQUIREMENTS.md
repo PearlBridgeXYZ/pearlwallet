@@ -56,7 +56,7 @@ Explicitly **blocked** even if accidentally added to the allowlist (regex
 - `searchrawtransactions` MUST require an `addresses` filter and reject empty
   scans (unbounded historical reads otherwise).
 - `sendrawtransaction` accepts the hex blob only — no `allowhighfees=true`.
-- Rate limit: 60 req/min per source IP. The wallet polls every 10 s for
+- Rate limit: 300 req/min (5 req/s) per source IP, burst 100 (since 2026-10-12; was 60 req/min). The wallet paces at 2.5 req/s, burst 20. The wallet polls every 10 s for
   pending bridge actions, so a single user is well under the limit.
 - Max body size: 64 KiB (rejects malformed/oversized payloads).
 

@@ -205,7 +205,7 @@ src/
 
 Key invariants:
 - **Main thread never holds raw private keys.** All key material lives in the Web Worker, which the main thread talks to via `postMessage`. The worker exposes verbs like `signPearlTx`, `signEthTx`, `signBridgeIntent`, `derivePearlAddress`, never `getPrivateKey`.
-- **Locked state is the default after 5 min idle.** Configurable in settings (1 / 5 / 15 / 60 min / never).
+- **Locked state is the default after 15 min idle** (AUTO_LOCK_MS in src/state/wallet-store.ts; not user-configurable yet).
 - **The worker is wiped on lock**, so unlock re-runs PBKDF2 decryption. Tradeoff: ~300ms unlock vs holding keys in memory longer.
 
 ## Build-time guarantees

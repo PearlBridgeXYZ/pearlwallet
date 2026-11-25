@@ -48,7 +48,7 @@ export default function About() {
           </p>
           <p className="mt-3 text-text-2">
             Your wallet is encrypted with AES-256-GCM. Signing runs in an isolated
-            worker, and the wallet locks after five minutes of inactivity.
+            worker, and the wallet locks after 15 minutes of inactivity.
           </p>
         </section>
 

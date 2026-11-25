@@ -23,7 +23,7 @@ import { vaultDescriptorFromPubkeys } from "../src/chains/pearl/multisig";
 import { pearlParams } from "../src/chains/pearl/network";
 import { hexToBytes } from "../src/crypto/descriptor";
 
-const STORES = ["keystore", "addressBook", "txCache", "vaults", "vaultPendingTxs", "bridgeCrossings", "bridgeDepositPins"] as const;
+const STORES = ["keystore", "addressBook", "txCache", "vaults", "vaultPendingTxs", "bridgeCrossings", "bridgeDepositPins", "scanCheckpoints"] as const;
 type StoreName = (typeof STORES)[number];
 const data = new Map<StoreName, Map<string, unknown>>();
 const inTx = new AsyncLocalStorage<boolean>();
@@ -56,7 +56,7 @@ function installFakeIdb(db: Record<string, unknown>) {
   for (const s of STORES) {
     const t = db[s] as Record<string, unknown>;
     const m = () => data.get(s)!;
-    const key = (r: Record<string, unknown>) => String(s === "keystore" ? r.id : s === "bridgeDepositPins" ? r.ethAddress : r.id);
+    const key = (r: Record<string, unknown>) => String(s === "keystore" ? r.id : s === "bridgeDepositPins" ? r.ethAddress : s === "scanCheckpoints" ? r.key : r.id);
     vi.spyOn(t as never, "get" as never).mockImplementation(((k: string) => op(`${s}.get`, () => structuredClone(m().get(k)))) as never);
     vi.spyOn(t as never, "put" as never).mockImplementation(((r: Record<string, unknown>) =>
       op(`${s}.put`, () => {

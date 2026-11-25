@@ -236,7 +236,7 @@ export function summarizePoolScan(
     degraded,
     source,
     // fetchedAt = when the last per-address result was read. A paced walk
-    // of a large wallet takes minutes (≈1 req/s); stamping the start would
+    // of a large wallet can take minutes; stamping the start would
     // expire the set before the user could review it. The set is a
     // complete snapshot as of this moment; a coin spent elsewhere since
     // the earlier reads only makes the node reject the tx (no funds move).

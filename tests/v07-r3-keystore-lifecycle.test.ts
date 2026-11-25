@@ -21,7 +21,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KeystoreBlobJSON, KeystoreRecord } from "../src/storage/db";
 
-const STORES = ["keystore", "addressBook", "txCache", "vaults", "vaultPendingTxs", "bridgeCrossings", "bridgeDepositPins"] as const;
+const STORES = ["keystore", "addressBook", "txCache", "vaults", "vaultPendingTxs", "bridgeCrossings", "bridgeDepositPins", "scanCheckpoints"] as const;
 type StoreName = (typeof STORES)[number];
 const data = new Map<StoreName, Map<string, unknown>>();
 const inTx = new AsyncLocalStorage<boolean>();
@@ -59,7 +59,7 @@ function installFakeIdb(db: Record<string, unknown>) {
   for (const s of STORES) {
     const t = db[s] as Record<string, unknown>;
     const m = () => data.get(s)!;
-    const key = (r: Record<string, unknown>) => String(s === "keystore" ? r.id : s === "bridgeDepositPins" ? r.ethAddress : r.id);
+    const key = (r: Record<string, unknown>) => String(s === "keystore" ? r.id : s === "bridgeDepositPins" ? r.ethAddress : s === "scanCheckpoints" ? r.key : r.id);
     vi.spyOn(t as never, "get" as never).mockImplementation(((k: string) => op(`${s}.get`, () => structuredClone(m().get(k)))) as never);
     vi.spyOn(t as never, "put" as never).mockImplementation(((r: Record<string, unknown>) =>
       op(`${s}.put`, () => {
@@ -284,6 +284,7 @@ describe("FZ3 (round 3) — a consented overwrite with a different wallet takes 
     data.get("txCache")!.set("1", { id: 1, txHash: "aa" });
     data.get("bridgeCrossings")!.set("x-cross", { id: "x-cross" });
     data.get("bridgeDepositPins")!.set("0xpin", { ethAddress: "0xpin", pearlAddress: "prl1px", pinnedAt: 1 });
+    data.get("scanCheckpoints")!.set("v1|rpc|prl1px", { key: "v1|rpc|prl1px" });
   };
   const associated = STORES.filter((s) => s !== "keystore");
 
