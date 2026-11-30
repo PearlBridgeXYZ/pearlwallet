@@ -26,6 +26,7 @@ import {
 } from "../../services/pending-spends";
 import { SESSION_CHANGED_MESSAGE, SigningSessionChangedError, useWallet } from "../../state/wallet-store";
 import { usePendingSpendsVersion } from "../hooks/usePendingSpends";
+import { tk } from "../../lib/tickers";
 
 /** User-facing copy for a broadcast refused before anything was sent. */
 export function refusalMessage(e: unknown): string | null {
@@ -51,7 +52,7 @@ const linkBtn = "inline-flex min-h-11 items-center underline underline-offset-4 
 function describe(r: BroadcastRecord): string {
   if (r.kind === "consolidation") return "Combining coins";
   const what = r.kind === "vault" ? "Vault payment" : r.kind === "offline" ? "Offline-signed payment" : "Payment";
-  const amount = r.amountGrains !== null ? ` of ${formatGrains(BigInt(r.amountGrains))} PRL` : "";
+  const amount = r.amountGrains !== null ? ` of ${formatGrains(BigInt(r.amountGrains))} ${tk.native}` : "";
   return `${what}${amount} to ${r.destination ? short(r.destination) : "an address that wasn't recorded"}`;
 }
 

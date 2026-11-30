@@ -3,10 +3,11 @@
 
 import { formatGrains } from "../lib/format";
 import { DUST_LIMIT_GRAINS } from "../services/pearl-tx";
+import { tk } from "../lib/tickers";
 
 /** A destination output at or below dust (E_AMOUNT_DUST). */
 export function dustAmountMessage(): string {
-  return `Amount is too small: the network won't relay a payment of ${formatGrains(DUST_LIMIT_GRAINS)} PRL or less.`;
+  return `Amount is too small: the network won't relay a payment of ${formatGrains(DUST_LIMIT_GRAINS)} ${tk.native} or less.`;
 }
 
 /** The readable message for E_AMOUNT_DUST; null for any other error. */

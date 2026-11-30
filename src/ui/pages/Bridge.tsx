@@ -47,6 +47,7 @@ import {
   type DepositTofuStore,
   type MintQuote,
 } from "../../services/bridge-v1";
+import { tk, withTickers } from "../../lib/tickers";
 
 // TOFU store for the wrap deposit address (audit H-2/N3), backed by a
 // DEDICATED table keyed on the eth address — idempotent put(), never
@@ -127,7 +128,7 @@ const POLL_MS = 15_000;
 const MAX_OPEN_CROSSINGS = 25;
 
 function fmtPrl(g: bigint): string {
-  return `${grainsToPrlString(g)} PRL`;
+  return `${grainsToPrlString(g)} ${tk.native}`;
 }
 
 export default function Bridge() {
@@ -267,7 +268,7 @@ export default function Bridge() {
             onClick={() => setTab(t)}
             className={t === tab ? "btn-primary flex-1" : "btn-secondary flex-1"}
           >
-            {t === "wrap" ? "Wrap PRL → WPRL" : t === "unwrap" ? "Unwrap WPRL → PRL" : `Activity${openCount ? ` (${openCount})` : ""}`}
+            {t === "wrap" ? `Wrap ${tk.native} → ${tk.wrapped}` : t === "unwrap" ? `Unwrap ${tk.wrapped} → ${tk.native}` : `Activity${openCount ? ` (${openCount})` : ""}`}
           </button>
         ))}
       </div>
@@ -413,7 +414,7 @@ export async function pollUnwrap(
     if (receipt === "reverted") {
       // The only terminal verdict: the receipt says it failed.
       patch.phase = "failed";
-      patch.relayState = "burn tx reverted on-chain — WPRL not spent";
+      patch.relayState = "burn tx reverted on-chain — WPRL not spent"; // stored; translated where shown
     } else if (receipt === "success") {
       if (c.phase === "prepared") { patch.phase = "relay"; patch.relayState = null; }
       // Mined; the relay not having indexed it yet is normal lag. A check
@@ -482,7 +483,7 @@ function WrapCard(props: {
       g = prlToGrains(amount);
       if (g <= 0n) return;
     } catch {
-      setErr("Enter a PRL amount (up to 8 decimals).");
+      setErr(`Enter a ${tk.native} amount (up to 8 decimals).`);
       return;
     }
     setGrains(g);
@@ -637,16 +638,16 @@ function WrapCard(props: {
   return (
     <div className="card flex flex-col gap-5 shadow-slabsm sm:shadow-slab">
       <div>
-        <h2 className="text-lg font-semibold tracking-tight">Wrap PRL into WPRL</h2>
+        <h2 className="text-lg font-semibold tracking-tight">Wrap {tk.native} into {tk.wrapped}</h2>
         <p className="mt-1 text-sm text-text-2 leading-relaxed break-words">
-          Sends PRL from this wallet to your personal bridge deposit address. WPRL mints
+          Sends {tk.native} from this wallet to your personal bridge deposit address. {tk.wrapped} mints
           to <span className="font-mono text-xs break-all min-w-0 tabular-nums leading-relaxed">{ethAddress ?? "—"}</span> after{" "}
           {status?.pearlMinConfirmations ?? 6} confirmations.
         </p>
       </div>
 
       <label className="block">
-        <span className="label">Amount (PRL)</span>
+        <span className="label">Amount ({tk.native})</span>
         <input
           className="input w-full font-mono tabular-nums placeholder:font-sans"
           inputMode="decimal"
@@ -663,7 +664,7 @@ function WrapCard(props: {
         <div className="rounded-pb border border-line-strong bg-surface-2 p-4 text-sm leading-relaxed">
           <h3 className="mb-3 text-base font-semibold tracking-tight">Review before you sign</h3>
           <Row k="Bridge fee" v={`${fmtPrl(shown.fee)} (${shown.feeBps} bps)`} />
-          <Row k="You receive" v={`${grainsToPrlString(shown.net)} WPRL`} />
+          <Row k="You receive" v={`${grainsToPrlString(shown.net)} ${tk.wrapped}`} />
           <Row
             k="Lane"
             v={
@@ -699,7 +700,7 @@ function WrapCard(props: {
 
       {shownDeposit && (
         <div className="rounded-pb border border-line p-3 text-xs leading-relaxed">
-          <div className="mb-1 text-text-3">PRL will be sent to your bridge deposit address:</div>
+          <div className="mb-1 text-text-3">{tk.native} will be sent to your bridge deposit address:</div>
           <div className="break-all font-mono min-w-0 tabular-nums">{shownDeposit}</div>
           <div className="mt-1 text-text-3">
             Compare the address carefully. A matching address on pearlbridge.xyz may come from the same service and is not independent proof.
@@ -712,7 +713,7 @@ function WrapCard(props: {
         <p className="mt-1">
           The bridge service supplies this deposit address. This wallet cannot independently
           prove that it belongs to the bridge or will credit your Ethereum address. If the
-          service is compromised on first use, your PRL could be sent to an attacker and lost.
+          service is compromised on first use, your {tk.native} could be sent to an attacker and lost.
           Remembering the first address only detects later changes; it does not prove the
           first address was correct.
         </p>
@@ -723,7 +724,7 @@ function WrapCard(props: {
         </label>
       </div>
 
-      {err && <p className="text-sm text-danger leading-relaxed break-words">{err}</p>}
+      {err && <p className="text-sm text-danger leading-relaxed break-words">{withTickers(err)}</p>}
 
       {review ? (
         <>
@@ -732,7 +733,7 @@ function WrapCard(props: {
             disabled={!trustAcknowledged || !wrapReviewSignable(review) || busy || status?.paused === true}
             className="btn-primary min-w-11"
           >
-            {busy ? "Sending…" : `Sign and wrap ${grainsToPrlString(review.frozen.composed.amountGrains)} PRL`}
+            {busy ? "Sending…" : `Sign and wrap ${grainsToPrlString(review.frozen.composed.amountGrains)} ${tk.native}`}
           </button>
           <button type="button" onClick={() => setReview(null)} disabled={busy} className="btn-secondary min-h-11 self-start">
             Change amount
@@ -744,7 +745,7 @@ function WrapCard(props: {
           disabled={!trustAcknowledged || !quote || !depositAddr || busy || status?.paused === true}
           className="btn-primary min-w-11"
         >
-          {busy ? "Preparing…" : quote ? `Review network fee for ${grainsToPrlString(quote.amount)} PRL` : "Wrap"}
+          {busy ? "Preparing…" : quote ? `Review network fee for ${grainsToPrlString(quote.amount)} ${tk.native}` : "Wrap"}
         </button>
       )}
     </div>
@@ -795,7 +796,7 @@ function UnwrapCard(props: {
       g = prlToGrains(amount);
       if (g <= 0n) return;
     } catch {
-      setErr("Enter a WPRL amount (up to 8 decimals).");
+      setErr(`Enter a ${tk.wrapped} amount (up to 8 decimals).`);
       return;
     }
     setGrains(g);
@@ -826,7 +827,7 @@ function UnwrapCard(props: {
         }
         // A burn of more than is held reverts, so its gas can't be
         // estimated: say what is actually wrong.
-        if (balance < g) throw new Error("You don't have that much WPRL.");
+        if (balance < g) throw new Error(`You don't have that much ${tk.wrapped}.`);
         const g2 = await previewUnwrapGas({
           network: ethNetwork,
           from: ethAddress,
@@ -860,16 +861,16 @@ function UnwrapCard(props: {
   return (
     <div className="card flex flex-col gap-5 shadow-slabsm sm:shadow-slab">
       <div>
-        <h2 className="text-lg font-semibold tracking-tight">Unwrap WPRL back to PRL</h2>
+        <h2 className="text-lg font-semibold tracking-tight">Unwrap {tk.wrapped} back to {tk.native}</h2>
         <p className="mt-1 text-sm text-text-2 leading-relaxed break-words">
-          Burns WPRL from <span className="font-mono text-xs break-all min-w-0 tabular-nums leading-relaxed">{ethAddress ?? "—"}</span>;
-          the bridge pays native PRL to this wallet’s Pearl address. Needs a little ETH
+          Burns {tk.wrapped} from <span className="font-mono text-xs break-all min-w-0 tabular-nums leading-relaxed">{ethAddress ?? "—"}</span>;
+          the bridge pays native {tk.native} to this wallet’s Pearl address. Needs a little ETH
           for gas{needsApprove ? " (two transactions: approve, then burn)" : ""}.
         </p>
       </div>
 
       <label className="block">
-        <span className="label">Amount (WPRL)</span>
+        <span className="label">Amount ({tk.wrapped})</span>
         <input
           className="input w-full font-mono tabular-nums placeholder:font-sans"
           inputMode="decimal"
@@ -886,7 +887,7 @@ function UnwrapCard(props: {
           <Row k="Bridge fee" v={`${fmtPrl(quote.fee)} (${quote.feeBps} bps)`} />
           <Row k="You receive" v={fmtPrl(quote.net)} />
           <Row k="Payout to" v={pearlAddress ?? "—"} />
-          {needsApprove && <Row k="Step 1" v="approve WPRL (exact amount)" />}
+          {needsApprove && <Row k="Step 1" v={`approve ${tk.wrapped} (exact amount)`} />}
           <Row k={needsApprove ? "Step 2" : "Transaction"} v="requestBurn on PearlBridge" />
           {gas && (
             <>
@@ -917,7 +918,7 @@ function UnwrapCard(props: {
       )}
 
       {notice && <p role="status" className="text-sm text-warn leading-relaxed break-words">{notice}</p>}
-      {err && <p className="text-sm text-danger leading-relaxed break-words">{err}</p>}
+      {err && <p className="text-sm text-danger leading-relaxed break-words">{withTickers(err)}</p>}
       {ethUnknown && (
         <EthBroadcastUnknown
           network={ethNetwork}
@@ -938,9 +939,9 @@ function UnwrapCard(props: {
           : busy === "burning"
           ? "Burning…"
           : notice === BURN_REVIEW_NOTICE && quote
-          ? `Sign the burn of ${grainsToPrlString(quote.amount)} WPRL`
+          ? `Sign the burn of ${grainsToPrlString(quote.amount)} ${tk.wrapped}`
           : quote
-          ? `Unwrap ${grainsToPrlString(quote.amount)} WPRL`
+          ? `Unwrap ${grainsToPrlString(quote.amount)} ${tk.wrapped}`
           : "Unwrap"}
       </button>
     </div>
@@ -975,7 +976,7 @@ export function ActivityCard(props: {
         <div key={c.id} className="card text-sm leading-relaxed">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="min-w-0 break-all font-mono font-semibold tabular-nums">
-              {c.direction === "wrap" ? "PRL → WPRL" : "WPRL → PRL"}{" "}
+              {c.direction === "wrap" ? `${tk.native} → ${tk.wrapped}` : `${tk.wrapped} → ${tk.native}`}{" "}
               {grainsToPrlString(BigInt(c.amountGrains))}
             </span>
             <PhaseBadge phase={c.phase} />
@@ -1012,7 +1013,7 @@ export function ActivityCard(props: {
             )}
             {c.phase === "failed" && (
               <div className="text-danger">
-                {c.relayState ?? "failed"}. Check the transaction and contact pearlbridge.xyz support if needed.
+                {withTickers(c.relayState ?? "failed")}. Check the transaction and contact pearlbridge.xyz support if needed.
               </div>
             )}
             <div className="break-all">
@@ -1041,7 +1042,7 @@ export function ActivityCard(props: {
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    WPRL mint tx ↗
+                    {tk.wrapped} mint tx ↗
                   </a>
                 ) : (
                   <>Pearl payout: <span className="font-mono break-all min-w-0 tabular-nums">{c.settledRef}</span></>

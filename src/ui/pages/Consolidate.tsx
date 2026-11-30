@@ -19,6 +19,7 @@ import { usePendingSpendsVersion } from "../hooks/usePendingSpends";
 import type { PrlPoolScan, WalletAddressRef } from "../../services/balances";
 import { BroadcastStatusUnknownError, MAX_UTXO_WALK_PAGES_HARD } from "../../services/pearl-rpc";
 import { prlScanQueryKey } from "../hooks/useWalletBalances";
+import { tk } from "../../lib/tickers";
 
 type FeeTier = "low" | "normal" | "high";
 // Same sat/vB tiers as Send. Combining coins is never urgent: default low.
@@ -102,13 +103,13 @@ function BatchRow({
         <span aria-hidden="true" className="text-text-3 sm:hidden">Inputs (coins)</span>
         <div>
           <span className="tabular-nums">{batch.utxos.length}</span>
-          <p className="mt-1 text-xs leading-6 text-text-3">Combined: <span className="break-words font-mono tabular-nums">{formatGrains(batch.inputGrains)} PRL</span></p>
+          <p className="mt-1 text-xs leading-6 text-text-3">Combined: <span className="break-words font-mono tabular-nums">{formatGrains(batch.inputGrains)} {tk.native}</span></p>
         </div>
       </td>
       <td role="cell" className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2 sm:block">
         <span aria-hidden="true" className="text-text-3 sm:hidden">Network fee</span>
         <div>
-          <span className="break-words font-mono tabular-nums">{formatGrains(batch.feeGrains)} PRL</span>
+          <span className="break-words font-mono tabular-nums">{formatGrains(batch.feeGrains)} {tk.native}</span>
           <p className="mt-1 text-xs leading-6 text-text-3">
             <span className="font-mono tabular-nums">{batch.vbytes.toString()} vB</span> × <span className="font-mono tabular-nums">{batch.feerate.toString()} sat/vB</span>
           </p>
@@ -116,7 +117,7 @@ function BatchRow({
       </td>
       <td role="cell" className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2 sm:block">
         <span aria-hidden="true" className="text-text-3 sm:hidden">You receive</span>
-        <span className="break-words font-mono font-medium tabular-nums">{formatGrains(batch.output.amountGrains)} PRL</span>
+        <span className="break-words font-mono font-medium tabular-nums">{formatGrains(batch.output.amountGrains)} {tk.native}</span>
         {status && status.state !== "waiting" && (
           <div className="col-span-2 mt-2 text-xs leading-6">
             {status.state === "checking" && <span role="status" className="text-text-3">Re-checking coins…</span>}
@@ -332,7 +333,7 @@ export default function Consolidate() {
               </div>
               <div>
                 <dt className="text-text-3">Total</dt>
-                <dd className="break-words font-mono tabular-nums">{formatGrains(plan.totalGrains)} PRL</dd>
+                <dd className="break-words font-mono tabular-nums">{formatGrains(plan.totalGrains)} {tk.native}</dd>
               </div>
               <div>
                 <dt className="text-text-3">Destination (your address)</dt>
@@ -409,11 +410,11 @@ export default function Consolidate() {
                   <tfoot role="rowgroup" className="block border-b border-heading bg-surface-2 px-3">
                     <tr role="row" className="grid grid-cols-1 gap-2 py-3 sm:grid-cols-2">
                       <th role="rowheader" scope="row" colSpan={2} className="font-normal text-text-3">Total network fees</th>
-                      <td role="cell" colSpan={2} className="min-w-0 break-words font-mono tabular-nums sm:text-right">{formatGrains(plan.totalFeeGrains)} PRL</td>
+                      <td role="cell" colSpan={2} className="min-w-0 break-words font-mono tabular-nums sm:text-right">{formatGrains(plan.totalFeeGrains)} {tk.native}</td>
                     </tr>
                     <tr role="row" className="grid grid-cols-1 gap-2 border-t border-line py-3 font-medium sm:grid-cols-2">
                       <th role="rowheader" scope="row" colSpan={2}>You receive in total</th>
-                      <td role="cell" colSpan={2} className="min-w-0 break-words font-mono tabular-nums sm:text-right">{formatGrains(plan.totalReceiveGrains)} PRL</td>
+                      <td role="cell" colSpan={2} className="min-w-0 break-words font-mono tabular-nums sm:text-right">{formatGrains(plan.totalReceiveGrains)} {tk.native}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -424,13 +425,13 @@ export default function Consolidate() {
               <ul className="mt-4 space-y-3 text-xs leading-6 text-warn [&>li]:rounded-pb [&>li]:border [&>li]:border-warn-line [&>li]:bg-warn-bg [&>li]:p-4">
                 {plan.dust.count > 0 && (
                   <li>
-                    {plan.dust.count} tiny coin{plan.dust.count === 1 ? "" : "s"} (<span className="font-mono tabular-nums">{formatGrains(plan.dust.grains)} PRL</span>)
+                    {plan.dust.count} tiny coin{plan.dust.count === 1 ? "" : "s"} (<span className="font-mono tabular-nums">{formatGrains(plan.dust.grains)} {tk.native}</span>)
                     skipped — each is worth less than the fee to spend it.
                   </li>
                 )}
                 {plan.uneconomic.count > 0 && (
                   <li>
-                    {plan.uneconomic.count} coins (<span className="font-mono tabular-nums">{formatGrains(plan.uneconomic.grains)} PRL</span>) skipped — combining
+                    {plan.uneconomic.count} coins (<span className="font-mono tabular-nums">{formatGrains(plan.uneconomic.grains)} {tk.native}</span>) skipped — combining
                     them would cost more than 2% in fees at this tier. Try the Low tier.
                   </li>
                 )}

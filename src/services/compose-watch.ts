@@ -7,6 +7,7 @@
 // NO answer at all means the network or node is not coming back soon.
 
 import { subscribePearlRpcActivity, type PearlRpcActivity } from "./pearl-rpc";
+import { withTickers } from "../lib/tickers";
 
 /** No answer for this long: tell the user it is slow (still retrying). */
 export const COMPOSE_SLOW_AFTER_MS = 20_000;
@@ -102,7 +103,7 @@ export const COMPOSE_FACTS: readonly string[] = [
 export function factAt(elapsedMs: number, offset: number, everyMs = 7_000): string {
   const n = COMPOSE_FACTS.length;
   const i = (((Math.floor(Math.max(0, elapsedMs) / everyMs) + offset) % n) + n) % n;
-  return COMPOSE_FACTS[i]!;
+  return withTickers(COMPOSE_FACTS[i]!);
 }
 
 /** Fixed-width ASCII bar, e.g. "[#######.............]". */

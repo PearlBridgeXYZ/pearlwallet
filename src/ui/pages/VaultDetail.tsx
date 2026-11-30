@@ -20,6 +20,7 @@ function pearlAddressExplorerUrl(network: PearlNetwork, address: string): string
   return `https://explorer.pearlresearch.ai/address/${address}?network=${network}`;
 }
 import type { VaultRecord, VaultPendingTxRecord } from "../../storage/db";
+import { tk } from "../../lib/tickers";
 
 export default function VaultDetail() {
   const { id } = useParams<{ id: string }>();
@@ -113,7 +114,7 @@ export default function VaultDetail() {
           Balance:{" "}
           {balanceQ.data ? (
             <span className="min-w-0 break-all font-mono text-xl font-semibold tabular-nums">
-              {formatGrains(balanceQ.data.grains)} PRL
+              {formatGrains(balanceQ.data.grains)} {tk.native}
               {balanceQ.data.degraded && (
                 <span className="ml-2 text-xs text-warn leading-relaxed">(partial)</span>
               )}
@@ -223,7 +224,7 @@ function PendingRow(props: {
     <li className="rounded-pb border border-line p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm leading-relaxed">
         <div className="min-w-0 break-all font-mono font-medium tabular-nums">
-          → {formatGrains(BigInt(pending.preview.amountGrains))} PRL
+          → {formatGrains(BigInt(pending.preview.amountGrains))} {tk.native}
         </div>
         <div className="text-xs leading-relaxed">
           <StatusBadge status={pending.status} />
@@ -238,8 +239,8 @@ function PendingRow(props: {
         to {pending.preview.destination.slice(0, 14)}…{pending.preview.destination.slice(-10)}
       </div>
       <div className="mt-2 break-all font-mono text-xs leading-relaxed text-text-3 tabular-nums">
-        Fee {formatGrains(BigInt(pending.preview.feeGrains))} PRL · Change{" "}
-        {formatGrains(BigInt(pending.preview.changeGrains))} PRL · {pending.preview.inputCount}{" "}
+        Fee {formatGrains(BigInt(pending.preview.feeGrains))} {tk.native} · Change{" "}
+        {formatGrains(BigInt(pending.preview.changeGrains))} {tk.native} · {pending.preview.inputCount}{" "}
         UTXO{pending.preview.inputCount === 1 ? "" : "s"}
       </div>
       {pending.txid && (

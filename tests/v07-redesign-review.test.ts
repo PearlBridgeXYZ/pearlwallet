@@ -36,7 +36,7 @@ describe("redesign review fixes", () => {
 
   it("L4: the dashboard says what the USD total covers", () => {
     const src = readFileSync("src/ui/pages/Dashboard.tsx", "utf8");
-    expect(src).toContain("PRL + WPRL in USD. ETH for network fees is shown separately.");
+    expect(src).toContain("{tk.native} + {tk.wrapped} in USD. ETH for network fees is shown separately.");
   });
 
   it("L5: the landing canvas pauses offscreen and releases its observers", () => {

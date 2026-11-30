@@ -34,6 +34,7 @@ import {
 import { probeEthUnknownRecords, SigningSessionChangedError } from "../../services/eth-tx";
 import { SESSION_CHANGED_MESSAGE } from "../../state/wallet-store";
 import { BroadcastRefusedError } from "../../services/broadcast-lock";
+import { withTickers } from "../../lib/tickers";
 
 /** A status-unknown broadcast the user has not yet cleared. */
 export interface EthUnknownState {
@@ -148,7 +149,7 @@ export function ethUnknownCopy(
   }
   return {
     title: "Broadcast status unknown — check the transaction first",
-    body: `The ${state.what} may already be on the network: its status could not be confirmed. Sending again could pay twice.`,
+    body: `The ${withTickers(state.what)} may already be on the network: its status could not be confirmed. Sending again could pay twice.`,
     hash,
     explorerUrl,
   };
@@ -199,7 +200,7 @@ export default function EthBroadcastUnknown(props: {
       <div role="status" className="mt-3 rounded-pb border border-line bg-surface-2 p-3 text-sm leading-relaxed break-words">
         <p className="font-semibold">Sending from another tab</p>
         <p className="mt-1">
-          Another wallet tab is sending {articleFor(state.what)} {state.what} from this address. Wait for it to
+          Another wallet tab is sending {articleFor(withTickers(state.what))} {withTickers(state.what)} from this address. Wait for it to
           finish before sending again.
         </p>
       </div>
@@ -208,7 +209,7 @@ export default function EthBroadcastUnknown(props: {
   if (state.sent) {
     return (
       <div role="status" className="mt-3 rounded-pb border border-line bg-surface-2 p-3 text-sm leading-relaxed break-words">
-        <p className="font-semibold">Your earlier {state.what} was sent</p>
+        <p className="font-semibold">Your earlier {withTickers(state.what)} was sent</p>
         <p className="mt-1">
           It was found on the network, so you can send again. Tx hash:{" "}
           <span className="break-all font-mono min-w-0 tabular-nums">{state.hash}</span>

@@ -1,12 +1,13 @@
 import Page from "../components/Page";
 import { TIP_POLICY_TEXT } from "../../chains/pearl/tip";
 import { BUILD_GIT_SHA, BUILD_TIME, BUILD_VERSION } from "../../build-info";
+import { tk, withTickers } from "../../lib/tickers";
 
 export default function About() {
   return (
     <Page title="About PearlWallet">
       <p className="mb-8 max-w-xl text-base leading-7 text-text-2">
-        An open-source, non-custodial wallet for PRL on Pearl and WPRL and ETH
+        An open-source, non-custodial wallet for {tk.native} on Pearl and {tk.wrapped} and ETH
         on Ethereum. Built by the PearlBridge team.
       </p>
       <div className="space-y-8 text-sm leading-7">
@@ -73,8 +74,8 @@ export default function About() {
         <section className="border-t border-heading pt-5">
           <h2 className="text-lg font-semibold">Bridge between Pearl and Ethereum</h2>
           <p className="mt-3 text-text-2">
-            PearlBridge lets you move between PRL on Pearl and WPRL on Ethereum.
-            PRL backing is held on Pearl L1 and is publicly checkable. Bridging
+            PearlBridge lets you move between {tk.native} on Pearl and {tk.wrapped} on Ethereum.{" "}
+            {tk.native} backing is held on Pearl L1 and is publicly checkable. Bridging
             carries smart-contract and operational risk.
           </p>
           <a
@@ -90,7 +91,7 @@ export default function About() {
         <section className="border-t border-heading pt-5">
           <h2 className="text-lg font-semibold">Optional developer tip</h2>
           <p className="mt-3 text-text-2">
-            PRL sends include an optional developer tip. {TIP_POLICY_TEXT} It is
+            {tk.native} sends include an optional developer tip. {withTickers(TIP_POLICY_TEXT)} It is
             on by default; you can turn it off for any send or in Settings.
             Network and bridge fees are separate.
           </p>

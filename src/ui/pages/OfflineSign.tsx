@@ -52,6 +52,7 @@ import {
 } from "../../lib/offline-signing/manual-utxo";
 import type { PearlTxRequest } from "../../crypto/worker";
 import { parsePRL } from "../../lib/format";
+import { tk, withTickers } from "../../lib/tickers";
 
 type Tab = "compose" | "sign" | "broadcast";
 
@@ -242,7 +243,7 @@ function ComposeTab({ pool, network }: ComposeTabProps) {
           composedAt: Date.now(),
           summary: `Send ${grainsToPrl(composed.outputs[0]!.amountGrains)} PRL${
             composed.outputs.length > 1
-              ? ", change " + grainsToPrl(composed.changeGrains) + " PRL"
+              ? ", change " + grainsToPrl(composed.changeGrains) + " PRL" // encoded: canonical name, translated where shown
               : ""
           }`,
           pool,
@@ -391,7 +392,7 @@ function ComposeTab({ pool, network }: ComposeTabProps) {
               <div className="mt-2 text-xs leading-relaxed">
                 <span className="break-all font-mono text-text-3 tabular-nums">
                   {manualParsed.utxos.length} UTXO(s) parsed,{" "}
-                  total {grainsToPrl(sumManualUtxoValue(manualParsed.utxos))} PRL
+                  total {grainsToPrl(sumManualUtxoValue(manualParsed.utxos))} {tk.native}
                 </span>
                 {manualParsed.errors.length > 0 && (
                   <ul className="mt-1 list-disc pl-5 text-danger">
@@ -416,7 +417,7 @@ function ComposeTab({ pool, network }: ComposeTabProps) {
             </label>
             {feeGrainsInput.trim() === "" && defaultFeeGrains !== null && (
               <p className="mt-1 text-xs text-text-3 leading-relaxed tabular-nums">
-                Fee: {defaultFeeGrains.toString()} grains ({grainsToPrl(defaultFeeGrains)} PRL)
+                Fee: {defaultFeeGrains.toString()} grains ({grainsToPrl(defaultFeeGrains)} {tk.native})
               </p>
             )}
           </>
@@ -435,7 +436,7 @@ function ComposeTab({ pool, network }: ComposeTabProps) {
           />
         </label>
         <label className="mt-3 block">
-          <span className="label">Amount (PRL)</span>
+          <span className="label">Amount ({tk.native})</span>
           <input
             className="input w-full font-mono tabular-nums sm:w-48"
             placeholder="0.0"
@@ -451,7 +452,7 @@ function ComposeTab({ pool, network }: ComposeTabProps) {
         >
           {busy ? "Composing…" : "Generate unsigned payload"}
         </button>
-        {error && <p className="mt-2 text-sm text-danger leading-relaxed break-words">{error}</p>}
+        {error && <p className="mt-2 text-sm text-danger leading-relaxed break-words">{withTickers(error)}</p>}
       </div>
 
       {payload && (
@@ -483,7 +484,7 @@ function ComposeTab({ pool, network }: ComposeTabProps) {
           <div className="mt-2 break-all font-mono text-xs leading-relaxed text-text-3">
             {encoded.length.toLocaleString()} chars · {payload.utxos.length} input(s) ·{" "}
             {payload.outputs.length} output(s)
-            {payload.meta?.summary && <> · {payload.meta.summary}</>}
+            {payload.meta?.summary && <> · {withTickers(payload.meta.summary)}</>}
           </div>
         </div>
       )}
@@ -640,7 +641,7 @@ function SignTab({ network, pool }: SignTabProps) {
               <ul className="mt-2 space-y-2 border-l border-line pl-3">
                 {decoded.utxos.map((u, i) => (
                   <li key={i} className="font-mono break-all min-w-0 tabular-nums">
-                    {u.txid.slice(0, 12)}…:{u.vout} · {grainsToPrl(u.valueGrains)} PRL · {u.branch === 1 ? "change" : "pool"}[{u.poolIndex}]
+                    {u.txid.slice(0, 12)}…:{u.vout} · {grainsToPrl(u.valueGrains)} {tk.native} · {u.branch === 1 ? "change" : "pool"}[{u.poolIndex}]
                   </li>
                 ))}
               </ul>
@@ -650,7 +651,7 @@ function SignTab({ network, pool }: SignTabProps) {
               <ul className="mt-2 space-y-2 border-l border-line pl-3">
                 {decoded.outputs.map((o, i) => (
                   <li key={i} className="font-mono break-all min-w-0 tabular-nums">
-                    {grainsToPrl(o.amountGrains)} PRL → {o.address}
+                    {grainsToPrl(o.amountGrains)} {tk.native} → {o.address}
                   </li>
                 ))}
               </ul>
@@ -658,7 +659,7 @@ function SignTab({ network, pool }: SignTabProps) {
             {feeCheck && feeCheck.valid && (
               <div className="break-all font-mono tabular-nums">
                 <span className="font-sans font-semibold">Network fee (inputs − outputs):</span>{" "}
-                {grainsToPrl(feeCheck.feeGrains)} PRL
+                {grainsToPrl(feeCheck.feeGrains)} {tk.native}
               </div>
             )}
             {feeCheck && !feeCheck.valid && (
@@ -668,8 +669,8 @@ function SignTab({ network, pool }: SignTabProps) {
             )}
             {feeCheck?.claimMismatch && feeCheck.claimedFeeGrains !== null && (
               <p className="rounded-pb border border-danger-line bg-danger-bg p-3 text-danger break-words">
-                ⚠ The watcher's summary claims a fee of {grainsToPrl(feeCheck.claimedFeeGrains)} PRL,
-                but the inputs and outputs pay {grainsToPrl(feeCheck.valid ? feeCheck.feeGrains : 0n)} PRL.
+                ⚠ The watcher's summary claims a fee of {grainsToPrl(feeCheck.claimedFeeGrains)} {tk.native},
+                but the inputs and outputs pay {grainsToPrl(feeCheck.valid ? feeCheck.feeGrains : 0n)} {tk.native}.
                 Trust the computed fee; the watcher may be compromised.
               </p>
             )}
@@ -680,7 +681,7 @@ function SignTab({ network, pool }: SignTabProps) {
             )}
             {decoded.meta?.summary && (
               <div className="break-all font-mono tabular-nums">
-                <span className="font-sans font-semibold">Summary:</span> {decoded.meta.summary}
+                <span className="font-sans font-semibold">Summary:</span> {withTickers(decoded.meta.summary)}
               </div>
             )}
           </div>
@@ -689,7 +690,7 @@ function SignTab({ network, pool }: SignTabProps) {
               <input type="checkbox" className="mt-1" checked={feeAck} onChange={(e) => setFeeAck(e.target.checked)} />
               <span>
                 I checked the network fee of{" "}
-                <span className="font-mono tabular-nums">{grainsToPrl(feeCheck.feeGrains)} PRL</span> and want to
+                <span className="font-mono tabular-nums">{grainsToPrl(feeCheck.feeGrains)} {tk.native}</span> and want to
                 pay it.
               </span>
             </label>

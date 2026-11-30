@@ -1,7 +1,7 @@
 {
   "name": "PearlWallet",
   "short_name": "PearlWallet",
-  "description": "Non-custodial browser wallet for Pearl L1 and WPRL with native PearlBridge integration.",
+  "description": "Non-custodial browser wallet for Pearl L1 and wrapped Pearl on Ethereum, with native PearlBridge integration.",
   "id": "/?source=pwa",
   "start_url": "/?source=pwa",
   "scope": "/",
