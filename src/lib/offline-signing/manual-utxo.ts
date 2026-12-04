@@ -24,6 +24,7 @@
 // trips through chat clients, plain text editors, and paper.
 
 import { formatGrains } from "../format";
+import { tk } from "../tickers";
 
 export interface ParsedManualUtxo {
   txid: string;
@@ -163,7 +164,7 @@ export function planManualSpend(p: {
 }): ManualSpendPlan {
   if (p.amountGrains <= p.dustLimitGrains) {
     throw new Error(
-      `Amount is too small: the network won't relay a payment of ${formatGrains(p.dustLimitGrains)} PRL or less.`,
+      `Amount is too small: the network won't relay a payment of ${formatGrains(p.dustLimitGrains)} ${tk.native} or less.`,
     );
   }
   const feeText = p.feeInput.trim();
@@ -174,7 +175,7 @@ export function planManualSpend(p: {
   const change = p.totalInGrains - p.amountGrains - fee;
   if (change < 0n) {
     throw new Error(
-      `Insufficient: inputs ${formatGrains(p.totalInGrains)} PRL, need ${formatGrains(p.amountGrains)} + fee ${formatGrains(fee)}`,
+      `Insufficient: inputs ${formatGrains(p.totalInGrains)} ${tk.native}, need ${formatGrains(p.amountGrains)} + fee ${formatGrains(fee)}`,
     );
   }
   if (change < p.dustLimitGrains) return { feeGrains: fee + change, changeGrains: 0n };

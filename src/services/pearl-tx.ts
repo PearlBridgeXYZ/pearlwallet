@@ -11,7 +11,7 @@ import {
   rawTxInputs,
   rawTxOutputs,
 } from "./pearl-rpc";
-import { scanPrlPool, type PoolUtxoRecord, type PrlPoolScan, type WalletAddressRef } from "./balances";
+import { scanPrlPool, type PoolUtxoRecord, type PrlPoolScan, type PrlPoolScanProgress, type WalletAddressRef } from "./balances";
 import { scanPrlWallet, type DeriveMoreAddresses } from "./discovery";
 import {
   assertBroadcastAllowed,
@@ -98,6 +98,8 @@ export interface ComposeOptions {
   deriveMore?: DeriveMoreAddresses;
   /** Receives the discovered address set when the live walk extended it. */
   onDiscovered?: (set: { external: string[]; internal: string[] }) => unknown;
+  /** Live walk progress: called as each address finishes (presentation). */
+  onProgress?: (p: PrlPoolScanProgress) => void;
   destination: string;
   amountGrains: bigint;
   feerateSatPerVbyte?: bigint;
@@ -243,7 +245,7 @@ export interface SpendableUtxoSet {
 }
 
 async function listPoolUtxos(
-  opts: Pick<ComposeOptions, "pool" | "changePool" | "deriveMore" | "onDiscovered" | "maxPages" | "signal">,
+  opts: Pick<ComposeOptions, "pool" | "changePool" | "deriveMore" | "onDiscovered" | "maxPages" | "signal" | "onProgress">,
 ): Promise<SpendableUtxoSet> {
   // v0.7: pacing comes from the shared Pearl RPC token bucket; a few
   // addresses walk in parallel. With a change branch supplied the walk
@@ -252,7 +254,7 @@ async function listPoolUtxos(
   if (opts.changePool) {
     const w = await scanPrlWallet(
       { external: opts.pool, internal: opts.changePool },
-      { maxPages: opts.maxPages, deriveMore: opts.deriveMore, signal: opts.signal },
+      { maxPages: opts.maxPages, deriveMore: opts.deriveMore, signal: opts.signal, onProgress: opts.onProgress },
     );
     if (
       opts.onDiscovered &&
@@ -266,7 +268,7 @@ async function listPoolUtxos(
     }
     scan = w;
   } else {
-    scan = await scanPrlPool(opts.pool, { maxPages: opts.maxPages, signal: opts.signal });
+    scan = await scanPrlPool(opts.pool, { maxPages: opts.maxPages, signal: opts.signal, onProgress: opts.onProgress });
   }
   // A complete read of an address settles broadcast records it proves spent.
   notePoolScan(scan);
@@ -322,7 +324,7 @@ async function listPoolUtxos(
  * UtxoScanIncompleteError when nothing was found and addresses failed.
  */
 export async function loadSpendableUtxos(
-  opts: Pick<ComposeOptions, "pool" | "changePool" | "deriveMore" | "onDiscovered" | "maxPages" | "signal">,
+  opts: Pick<ComposeOptions, "pool" | "changePool" | "deriveMore" | "onDiscovered" | "maxPages" | "signal" | "onProgress">,
 ): Promise<SpendableUtxoSet> {
   return listPoolUtxos(opts);
 }

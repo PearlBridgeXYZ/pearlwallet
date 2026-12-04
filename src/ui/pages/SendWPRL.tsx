@@ -18,6 +18,7 @@ import {
 import { fetchEthBalanceWei } from "../../services/balances";
 import { ethTxExplorerUrl } from "../../chains/ethereum/network";
 import EthBroadcastUnknown, { ethRefusalMessage, ethUnknownBlocksSend, ethUnresolvedMessage, useEthUnknown } from "../components/EthBroadcastUnknown";
+import { tk, withTickers } from "../../lib/tickers";
 
 const GAS_BY_TIER: Record<FeeTier, string> = {
   low: "1 gwei",
@@ -85,7 +86,7 @@ export default function SendWPRL() {
     try {
       wei = parseWPRL(amount);
     } catch {
-      return { ok: false, reason: "Enter a valid WPRL amount." };
+      return { ok: false, reason: `Enter a valid ${tk.wrapped} amount.` };
     }
     if (wei <= 0n) {
       return { ok: false, reason: "Amount must be greater than 0." };
@@ -160,9 +161,9 @@ export default function SendWPRL() {
       } else if (msg === "E_ETH_FEE_MARKET_INSANE") {
         setError("The RPC returned an unreasonable gas price. Try again or switch networks.");
       } else if (msg.includes("E_WPRL_NOT_DEPLOYED")) {
-        setError("WPRL isn't deployed on this network yet.");
+        setError(`${tk.wrapped} isn't deployed on this network yet.`);
       } else if (msg.includes("insufficient funds")) {
-        setError("Insufficient ETH for gas, or insufficient WPRL for amount.");
+        setError(`Insufficient ETH for gas, or insufficient ${tk.wrapped} for amount.`);
       } else {
         setError(`Broadcast failed: ${msg}`);
       }
@@ -173,7 +174,7 @@ export default function SendWPRL() {
 
   if (stage === "sent") {
     return (
-      <Page title="Send WPRL">
+      <Page title={`Send ${tk.wrapped}`}>
         <div className="card">
           <AsciiPulse />
           <h2 className="text-lg font-semibold tracking-tight">Transaction broadcast</h2>
@@ -206,7 +207,7 @@ export default function SendWPRL() {
     const q = previewQ.data;
     const covered = q?.coverage.covered ?? false;
     return (
-      <Page title="Send WPRL">
+      <Page title={`Send ${tk.wrapped}`}>
         <div className="card shadow-slabsm sm:shadow-slab">
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-[.14em] text-accent">Transaction preview</p>
           <h2 className="text-xl font-semibold tracking-tight">Review before you sign</h2>
@@ -223,7 +224,7 @@ export default function SendWPRL() {
             </div>
             <div className="flex justify-between">
               <dt className="text-text-3">Amount</dt>
-              <dd>{v ? formatWprl(v.wei) : "—"} WPRL</dd>
+              <dd>{v ? formatWprl(v.wei) : "—"} {tk.wrapped}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-text-3">Gas tier</dt>
@@ -254,12 +255,12 @@ export default function SendWPRL() {
           {q && !covered && (
             <div className="mt-3 rounded-pb border border-danger-line bg-danger-bg p-3 text-xs text-danger leading-relaxed">
               You don't have enough ETH to cover gas. Fund this address with
-              a small amount of ETH before sending WPRL — even the smallest
+              a small amount of ETH before sending {tk.wrapped} — even the smallest
               ERC-20 transfer needs native gas.
             </div>
           )}
 
-          {error && <p className="mt-2 text-sm text-danger leading-relaxed break-words">{error}</p>}
+          {error && <p className="mt-2 text-sm text-danger leading-relaxed break-words">{withTickers(error)}</p>}
           {unknown && (
             <EthBroadcastUnknown
               network={ethNetwork}
@@ -285,7 +286,7 @@ export default function SendWPRL() {
   }
 
   return (
-    <Page title="Send WPRL">
+    <Page title={`Send ${tk.wrapped}`}>
       <div className="card flex flex-col gap-5 shadow-slabsm sm:shadow-slab">
         <label className="block">
           <span className="label">Destination address or ENS name</span>
@@ -300,7 +301,7 @@ export default function SendWPRL() {
           />
         </label>
         <label className="block">
-          <span className="label">Amount (WPRL)</span>
+          <span className="label">Amount ({tk.wrapped})</span>
           <input
             className="input mono break-all min-w-0 tabular-nums"
             inputMode="decimal"
@@ -332,7 +333,7 @@ export default function SendWPRL() {
             ))}
           </div>
         </fieldset>
-        {error && <p className="text-sm text-danger leading-relaxed break-words">{error}</p>}
+        {error && <p className="text-sm text-danger leading-relaxed break-words">{withTickers(error)}</p>}
         {unknown && (
           <EthBroadcastUnknown
             network={ethNetwork}

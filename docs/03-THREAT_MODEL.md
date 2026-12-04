@@ -10,6 +10,7 @@
 | User's addresses | Medium | Plaintext in IndexedDB, plaintext in UI |
 | Address book | Low | Plaintext in IndexedDB |
 | Tx history cache | Low | Plaintext in IndexedDB |
+| Scan checkpoints (v0.8): per address, unspent coins and spend history of the settled history | Low (public chain data for the stored addresses) | Plaintext in IndexedDB, kept across lock; cleared on wipe / wallet replace / 'Clear saved scan progress'; owner-bound to the stored wallet (docs/SCAN-CACHE.md) |
 
 ## Threats (STRIDE-ish)
 

@@ -36,7 +36,7 @@ The app has no analytics or trackers. Balance and activity lookups use PearlBrid
 
 - Signing and key handling run in an isolated worker.
 - A strict content security policy limits which hosts the wallet can connect to.
-- The wallet locks after five minutes of inactivity.
+- The wallet locks after 15 minutes of inactivity.
 - While the wallet stays open, it tries to clear an address you copied from the clipboard after 60 seconds (best effort: browsers may refuse, and a clipboard you have copied something else into is left alone).
 
 ## The offline build

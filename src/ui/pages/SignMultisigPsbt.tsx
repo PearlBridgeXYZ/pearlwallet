@@ -35,6 +35,7 @@ import {
 import ImportVaultPrompt from "../components/ImportVaultPrompt";
 import { vaultSignErrorMessage } from "../vault-messages";
 import type { VaultRecord } from "../../storage/db";
+import { tk } from "../../lib/tickers";
 
 // Auto-import flow state for a PSBT that matches no local vault. We try to
 // reconstruct the vault from the proposal (trustlessly, bound to the
@@ -737,7 +738,7 @@ function OutputsPreview(props: {
                   )}
                 </span>
                 <span className="min-w-0 break-all text-right font-mono font-medium tabular-nums">
-                  {formatGrains(o.amountGrains)} PRL
+                  {formatGrains(o.amountGrains)} {tk.native}
                 </span>
               </div>
               <div className="break-all font-mono text-xs text-text-2 min-w-0 tabular-nums leading-relaxed">
@@ -751,13 +752,13 @@ function OutputsPreview(props: {
         <div className="flex flex-col gap-1 sm:flex-row sm:justify-between sm:gap-4">
           <span className="text-text-3">Total inputs</span>
           <span className="min-w-0 break-all font-mono font-medium tabular-nums sm:text-right">
-            {feeUnknown ? "—" : `${formatGrains(totalInputGrains)} PRL`}
+            {feeUnknown ? "—" : `${formatGrains(totalInputGrains)} ${tk.native}`}
           </span>
         </div>
         <div className="flex flex-col gap-1 sm:flex-row sm:justify-between sm:gap-4">
           <span className="text-text-3">Fee (paid to miner)</span>
           <span className="min-w-0 break-all font-mono font-medium tabular-nums sm:text-right">
-            {feeUnknown ? "unknown — refuse" : `${formatGrains(feeGrains)} PRL`}
+            {feeUnknown ? "unknown — refuse" : `${formatGrains(feeGrains)} ${tk.native}`}
           </span>
         </div>
       </div>

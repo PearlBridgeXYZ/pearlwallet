@@ -10,6 +10,7 @@ import { fetchActivity, type ActivityItem } from "../../services/activity";
 import { formatGrains, formatWprl } from "../../lib/format";
 import { pearlTxExplorerUrl } from "../../chains/pearl/network";
 import { ethTxExplorerUrl } from "../../chains/ethereum/network";
+import { tk } from "../../lib/tickers";
 
 interface Props {
   limit?: number;
@@ -92,7 +93,7 @@ export default function ActivityList({ limit = 25, truncate = false, filter = "a
     warnings.push("Pearl scan failed — sentry unreachable.");
   }
   if (data.wprlSource === "error") {
-    warnings.push("WPRL scan failed — Ethereum RPC unreachable.");
+    warnings.push(`${tk.wrapped} scan failed — Ethereum RPC unreachable.`);
   }
 
   return (
@@ -121,8 +122,8 @@ function ActivityRow({ item, ethNetwork }: { item: ActivityItem; ethNetwork: "ma
   const isOut = item.direction === "out";
   const sign = isOut ? "−" : "+";
   const amountStr = item.chain === "pearl"
-    ? `${formatGrains(item.amount)} PRL`
-    : `${formatWprl(item.amount)} WPRL`;
+    ? `${formatGrains(item.amount)} ${tk.native}`
+    : `${formatWprl(item.amount)} ${tk.wrapped}`;
   const url = item.chain === "pearl"
     ? pearlTxExplorerUrl("mainnet", item.txid)
     : ethTxExplorerUrl(ethNetwork, item.txid);

@@ -17,6 +17,7 @@ import { validPearl } from "../../lib/validate";
 import { dustAmountMessage } from "../pearl-messages";
 import { useProposal } from "../../state/proposal-store";
 import type { VaultRecord } from "../../storage/db";
+import { tk, withTickers } from "../../lib/tickers";
 
 type Stage = "compose" | "preview" | "saved";
 
@@ -40,7 +41,7 @@ export function vaultTooManyInputsMessage(e: VaultTooManyInputsError): string {
       : `(the network won't relay a transaction over 100,000 vbytes)`;
   return (
     `This send needs ${e.inputsNeeded} vault coins, but one transaction can spend at most ${e.maxInputs} ${why}. ` +
-    `The most you can send in one transaction is ${formatGrains(e.maxSendableGrains)} PRL. ` +
+    `The most you can send in one transaction is ${formatGrains(e.maxSendableGrains)} ${tk.native}. ` +
     `Send a smaller amount, or first send that maximum to this vault's own address to combine coins.`
   );
 }
@@ -128,7 +129,7 @@ export default function SendFromVault() {
     try {
       grains = parsePRL(amount);
     } catch {
-      setError("Enter a valid PRL amount.");
+      setError(`Enter a valid ${tk.native} amount.`);
       return;
     }
     if (grains <= 0n) {
@@ -254,15 +255,15 @@ export default function SendFromVault() {
             </div>
             <div className="flex justify-between">
               <dt className="text-text-3">Amount</dt>
-              <dd>{formatGrains(composed.amountGrains)} PRL</dd>
+              <dd>{formatGrains(composed.amountGrains)} {tk.native}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-text-3">Fee</dt>
-              <dd>{formatGrains(composed.feeGrains)} PRL</dd>
+              <dd>{formatGrains(composed.feeGrains)} {tk.native}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-text-3">Change back to vault</dt>
-              <dd>{formatGrains(composed.changeGrains)} PRL</dd>
+              <dd>{formatGrains(composed.changeGrains)} {tk.native}</dd>
             </div>
             <div className="flex justify-between">
               <dt className="text-text-3">Inputs</dt>
@@ -273,7 +274,7 @@ export default function SendFromVault() {
             <div className="flex justify-between border-t border-line pt-2">
               <dt className="font-medium">Total leaving vault</dt>
               <dd className="font-medium">
-                {formatGrains(composed.amountGrains + composed.feeGrains)} PRL
+                {formatGrains(composed.amountGrains + composed.feeGrains)} {tk.native}
               </dd>
             </div>
           </dl>
@@ -311,7 +312,7 @@ export default function SendFromVault() {
             broadcast there.
           </p>
 
-          {error && <p className="mt-2 text-sm text-danger leading-relaxed break-words">{error}</p>}
+          {error && <p className="mt-2 text-sm text-danger leading-relaxed break-words">{withTickers(error)}</p>}
 
           <div className="mt-4 flex gap-2">
             <button
@@ -353,7 +354,7 @@ export default function SendFromVault() {
           />
         </label>
         <label className="block">
-          <span className="label">Amount (PRL)</span>
+          <span className="label">Amount ({tk.native})</span>
           <input
             className="input mono break-all min-w-0 tabular-nums"
             inputMode="decimal"
@@ -362,7 +363,7 @@ export default function SendFromVault() {
           />
         </label>
 
-        {error && <p className="text-sm text-danger leading-relaxed break-words">{error}</p>}
+        {error && <p className="text-sm text-danger leading-relaxed break-words">{withTickers(error)}</p>}
 
         <div className="flex gap-2">
           <Link to={`/vaults/${vault.id}`} className="btn-secondary">

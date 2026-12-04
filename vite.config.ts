@@ -34,7 +34,11 @@ export default defineConfig({
   }],
   define: {
     __BUILD_GIT_SHA__: JSON.stringify(gitSha()),
-    __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+    // Reproducible builds: SOURCE_DATE_EPOCH (e.g. the commit time) pins
+    // the stamp, so the same commit always yields byte-identical files.
+    __BUILD_TIME__: JSON.stringify(
+      (process.env.SOURCE_DATE_EPOCH ? new Date(Number(process.env.SOURCE_DATE_EPOCH) * 1000) : new Date()).toISOString(),
+    ),
   },
   build: {
     target: "es2022",

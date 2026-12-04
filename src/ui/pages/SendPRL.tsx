@@ -3,6 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Page from "../components/Page";
 import AsciiPulse from "../components/AsciiPulse";
+import ComposeProgress from "../components/ComposeProgress";
+import { ComposeStalledError, withComposeWatchdog } from "../../services/compose-watch";
 import { useWallet } from "../../state/wallet-store";
 import { useUI } from "../../state/ui-store";
 import { validPearl } from "../../lib/validate";
@@ -33,6 +35,7 @@ import { PendingSpendConflictError, unresolvedBroadcasts } from "../../services/
 import { refusalMessage } from "../components/PendingBroadcasts";
 import { dustAmountMessage } from "../pearl-messages";
 import { usePendingSpendsVersion } from "../hooks/usePendingSpends";
+import { tk, withTickers } from "../../lib/tickers";
 
 type FeeTier = "low" | "normal" | "high";
 
@@ -60,36 +63,6 @@ interface ValidatedSend {
   max: boolean;
 }
 
-// The Pearl pool walk is serialized across receive addresses and can
-// take a few seconds on a cold sentry. A flat "Walking UTXOs…" line
-// looked frozen — users assumed the page was broken. Cycle through a
-// few status messages with a pulsing dot so it feels alive.
-function ComposingHint({ usingCache }: { usingCache: boolean }) {
-  const messages = usingCache
-    ? [
-        "Using cached coins from your dashboard…",
-        "Picking the smallest set that covers this send…",
-      ]
-    : [
-        "Walking your receive-address pool…",
-        "Reading UTXOs from the Pearl sentry…",
-        "Picking the smallest set of coins…",
-        "Almost there — a pool walk takes a few seconds.",
-      ];
-  const [idx, setIdx] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => {
-      setIdx((i) => (i + 1 < messages.length ? i + 1 : i));
-    }, 1500);
-    return () => clearInterval(t);
-  }, [messages.length]);
-  return (
-    <div role="status" className="mt-3 flex items-center gap-2 text-xs text-text-3 leading-relaxed">
-      <span className="inline-flex h-2 w-2 animate-pulse motion-reduce:animate-none rounded-full bg-accent-bg" />
-      <span>{messages[idx]}</span>
-    </div>
-  );
-}
 
 export default function SendPRL() {
   const navigate = useNavigate();
@@ -117,6 +90,8 @@ export default function SendPRL() {
   const [stage, setStage] = useState<"compose" | "preview" | "sent" | "unknown">("compose");
   const [unknownTxid, setUnknownTxid] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [scanProgress, setScanProgress] = useState<{ done: number; total: number } | null>(null);
+  const [composeStartedAt, setComposeStartedAt] = useState(() => Date.now());
   const [insufficient, setInsufficient] = useState<InsufficientFundsError | null>(null);
   const [txid, setTxid] = useState<string | null>(null);
   // Per-tx tip toggle, seeded from the Settings preference (which promises
@@ -160,85 +135,93 @@ export default function SendPRL() {
       deepWalk,
     ],
     enabled: stage === "preview" && !!validated && pool.length > 0,
-    queryFn: async ({ signal }) => {
-      // Bound to the address generation at walk START: a walk that raced
-      // an address reset can't persist its (longer) list afterwards.
-      const onDiscovered = useWallet.getState().pearlDiscoveryHandler();
-      if (validated!.max) {
-        // Send max: price the largest amount these coins can send at this
-        // fee tier and tip choice, then compose exactly that amount over
-        // the same coin set (no change output).
-        let utxos = cachedUtxos && cachedUtxos.length > 0 && !deepWalk ? cachedUtxos : null;
-        // Warnings of the walk the coins came from travel with them (the
-        // dashboard cache is only ever a complete scan).
-        let from = { degraded: false, historyIncomplete: 0 };
-        if (!utxos) {
-          const live = await loadSpendableUtxos({
-            pool,
-            changePool,
-            deriveMore,
-            onDiscovered,
-            maxPages: deepWalk ? MAX_UTXO_WALK_PAGES_HARD : undefined,
-            signal,
-          });
-          if (live.utxos.length === 0) {
-            throw new NoSpendableCoinsError(live.addressesScanned, live.pending.length, live.degraded);
+    queryFn: ({ signal: outerSignal }) =>
+      withComposeWatchdog(outerSignal, async (signal) => {
+        setComposeStartedAt(Date.now());
+        setScanProgress(null);
+        const onProgress = (p: { done: number; total: number }) => setScanProgress({ done: p.done, total: p.total });
+        // Bound to the address generation at walk START: a walk that raced
+        // an address reset can't persist its (longer) list afterwards.
+        const onDiscovered = useWallet.getState().pearlDiscoveryHandler();
+        if (validated!.max) {
+          // Send max: price the largest amount these coins can send at this
+          // fee tier and tip choice, then compose exactly that amount over
+          // the same coin set (no change output).
+          let utxos = cachedUtxos && cachedUtxos.length > 0 && !deepWalk ? cachedUtxos : null;
+          // Warnings of the walk the coins came from travel with them (the
+          // dashboard cache is only ever a complete scan).
+          let from = { degraded: false, historyIncomplete: 0 };
+          if (!utxos) {
+            const live = await loadSpendableUtxos({
+              pool,
+              changePool,
+              deriveMore,
+              onDiscovered,
+              maxPages: deepWalk ? MAX_UTXO_WALK_PAGES_HARD : undefined,
+              signal,
+              onProgress,
+            });
+            if (live.utxos.length === 0) {
+              throw new NoSpendableCoinsError(live.addressesScanned, live.pending.length, live.degraded);
+            }
+            utxos = live.utxos;
+            from = { degraded: live.degraded, historyIncomplete: live.historyIncomplete };
           }
-          utxos = live.utxos;
-          from = { degraded: live.degraded, historyIncomplete: live.historyIncomplete };
-        }
-        const max = computeMaxSendable({
-          utxos,
-          feerateSatPerVbyte: FEERATE_BY_TIER[tier],
-          includeTip: tipThisTx,
-        });
-        if (max.amountGrains <= 0n) {
-          throw new Error("E_NOTHING_TO_SEND: your spendable coins don't cover the network fee at this fee tier");
-        }
-        const composed = await composePearlSend({
-          network: pearlNetwork,
-          pool,
-          changePool,
-          deriveMore,
-          onDiscovered,
-          destination: validated!.dest,
-          amountGrains: max.amountGrains,
-          feerateSatPerVbyte: FEERATE_BY_TIER[tier],
-          includeTip: tipThisTx,
-          cachedUtxos: utxos,
-          cachedFrom: from,
-          signal,
-        });
-        return { ...composed, composedAt: Date.now(), max: max as MaxSendable | null };
-      }
-      const composed = deepWalk
-        ? await composePearlSendDeepRetry({
-            network: pearlNetwork,
-            pool,
-            changePool,
-            deriveMore,
-            onDiscovered,
-            destination: validated!.dest,
-            amountGrains: validated!.grains,
+          const max = computeMaxSendable({
+            utxos,
             feerateSatPerVbyte: FEERATE_BY_TIER[tier],
             includeTip: tipThisTx,
-            signal,
-          })
-        : await composePearlSend({
-            network: pearlNetwork,
-            pool,
-            changePool,
-            deriveMore,
-            onDiscovered,
-            destination: validated!.dest,
-            amountGrains: validated!.grains,
-            feerateSatPerVbyte: FEERATE_BY_TIER[tier],
-            includeTip: tipThisTx,
-            cachedUtxos,
-            signal,
           });
-      return { ...composed, composedAt: Date.now(), max: null as MaxSendable | null };
-    },
+          if (max.amountGrains <= 0n) {
+            throw new Error("E_NOTHING_TO_SEND: your spendable coins don't cover the network fee at this fee tier");
+          }
+          const composed = await composePearlSend({
+            network: pearlNetwork,
+            pool,
+            changePool,
+            deriveMore,
+            onDiscovered,
+            destination: validated!.dest,
+            amountGrains: max.amountGrains,
+            feerateSatPerVbyte: FEERATE_BY_TIER[tier],
+            includeTip: tipThisTx,
+            cachedUtxos: utxos,
+            cachedFrom: from,
+            signal,
+            onProgress,
+          });
+          return { ...composed, composedAt: Date.now(), max: max as MaxSendable | null };
+        }
+        const composed = deepWalk
+          ? await composePearlSendDeepRetry({
+              network: pearlNetwork,
+              pool,
+              changePool,
+              deriveMore,
+              onDiscovered,
+              destination: validated!.dest,
+              amountGrains: validated!.grains,
+              feerateSatPerVbyte: FEERATE_BY_TIER[tier],
+              includeTip: tipThisTx,
+              signal,
+              onProgress,
+            })
+          : await composePearlSend({
+              network: pearlNetwork,
+              pool,
+              changePool,
+              deriveMore,
+              onDiscovered,
+              destination: validated!.dest,
+              amountGrains: validated!.grains,
+              feerateSatPerVbyte: FEERATE_BY_TIER[tier],
+              includeTip: tipThisTx,
+              cachedUtxos,
+              signal,
+              onProgress,
+            });
+        return { ...composed, composedAt: Date.now(), max: null as MaxSendable | null };
+      }),
     // Disable react-query's own retry — we surface InsufficientFundsError
     // structurally below and want the user to drive the deep-retry.
     retry: false,
@@ -320,7 +303,7 @@ export default function SendPRL() {
     try {
       grains = parsePRL(amount);
     } catch {
-      return { ok: false, reason: "Enter a valid PRL amount." };
+      return { ok: false, reason: `Enter a valid ${tk.native} amount.` };
     }
     if (grains <= 0n) {
       return { ok: false, reason: "Amount must be greater than 0." };
@@ -385,7 +368,7 @@ export default function SendPRL() {
 
   if (stage === "sent") {
     return (
-      <Page title="Send PRL">
+      <Page title={`Send ${tk.native}`}>
         <div className="card">
           <AsciiPulse />
           <h2 className="text-lg font-semibold tracking-tight">Transaction broadcast</h2>
@@ -417,7 +400,7 @@ export default function SendPRL() {
 
   if (stage === "unknown") {
     return (
-      <Page title="Send PRL">
+      <Page title={`Send ${tk.native}`}>
         <div className="card">
           <h2 className="text-lg font-semibold tracking-tight">Broadcast status unknown</h2>
           <p className="mt-2 text-sm leading-relaxed text-text-2">
@@ -443,7 +426,7 @@ export default function SendPRL() {
   if (stage === "preview") {
     const v = validated;
     return (
-      <Page title="Send PRL">
+      <Page title={`Send ${tk.native}`}>
         <div className="card shadow-slabsm sm:shadow-slab">
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-[.14em] text-accent">Transaction preview</p>
           <h2 className="text-xl font-semibold tracking-tight">Review before you sign</h2>
@@ -456,26 +439,26 @@ export default function SendPRL() {
             <div>
               <dt className="text-text-3">Amount{v?.max ? " (max)" : ""}</dt>
               <dd className="break-words font-mono tabular-nums">
-                {composed ? formatGrains(composed.amountGrains) : v && !v.max ? formatGrains(v.grains) : "—"} PRL
+                {composed ? formatGrains(composed.amountGrains) : v && !v.max ? formatGrains(v.grains) : "—"} {tk.native}
               </dd>
             </div>
             {composed && (
               <>
                 <div>
                   <dt className="text-text-3">Fee ({tier})</dt>
-                  <dd className="break-words font-mono tabular-nums">{formatGrains(composed.feeGrains)} PRL</dd>
+                  <dd className="break-words font-mono tabular-nums">{formatGrains(composed.feeGrains)} {tk.native}</dd>
                 </div>
                 {composed.tipGrains > 0n && (
                   <div>
                     <dt className="text-text-3">
                       Developer tip ({tipPercentOfSend(composed.tipGrains, composed.amountGrains)} of this send)
                     </dt>
-                    <dd className="break-words font-mono tabular-nums">{formatGrains(composed.tipGrains)} PRL</dd>
+                    <dd className="break-words font-mono tabular-nums">{formatGrains(composed.tipGrains)} {tk.native}</dd>
                   </div>
                 )}
                 <div>
                   <dt className="text-text-3">Change back to you</dt>
-                  <dd className="break-words font-mono tabular-nums">{formatGrains(composed.changeGrains)} PRL</dd>
+                  <dd className="break-words font-mono tabular-nums">{formatGrains(composed.changeGrains)} {tk.native}</dd>
                 </div>
                 <div>
                   <dt className="text-text-3">Inputs</dt>
@@ -492,14 +475,16 @@ export default function SendPRL() {
                 <div className="border-t border-line pt-2">
                   <dt className="font-medium">Total leaving wallet</dt>
                   <dd className="break-words font-mono font-medium tabular-nums">
-                    {formatGrains(composed.amountGrains + composed.feeGrains + composed.tipGrains)} PRL
+                    {formatGrains(composed.amountGrains + composed.feeGrains + composed.tipGrains)} {tk.native}
                   </dd>
                 </div>
               </>
             )}
           </dl>
 
-          {previewQ.isLoading && <ComposingHint usingCache={!!cachedUtxos && !deepWalk} />}
+          {previewQ.isLoading && (
+            <ComposeProgress usingCache={!!cachedUtxos && !deepWalk} progress={scanProgress} startedAt={composeStartedAt} />
+          )}
           {previewQ.isFetching && !!composed && (
             <p role="status" className="mt-2 text-xs text-text-3 leading-relaxed break-words">Refreshing UTXO selection…</p>
           )}
@@ -507,16 +492,16 @@ export default function SendPRL() {
           {/* Structured insufficient-funds diagnostic + deep-retry CTA. */}
           {insufficient && (
             <div className="mt-3 rounded-pb border border-danger-line bg-danger-bg p-4 text-sm leading-7 text-danger">
-              <div className="font-medium">Not enough spendable PRL for this send.</div>
+              <div className="font-medium">Not enough spendable {tk.native} for this send.</div>
               <ul className="mt-2 list-disc space-y-1 pl-4">
-                <li>Need: <span className="font-mono tabular-nums">{formatGrains(insufficient.need)} PRL</span> (amount + fee + tip)</li>
+                <li>Need: <span className="font-mono tabular-nums">{formatGrains(insufficient.need)} {tk.native}</span> (amount + fee + tip)</li>
                 <li>
-                  Found: <span className="font-mono tabular-nums">{formatGrains(insufficient.have)} PRL</span> across{" "}
+                  Found: <span className="font-mono tabular-nums">{formatGrains(insufficient.have)} {tk.native}</span> across{" "}
                   <span className="font-mono tabular-nums">{insufficient.utxoCount}</span> UTXO
                   {insufficient.utxoCount === 1 ? "" : "s"}
                 </li>
                 <li>
-                  Short by: <span className="font-mono tabular-nums">{formatGrains(insufficient.need - insufficient.have)} PRL</span>
+                  Short by: <span className="font-mono tabular-nums">{formatGrains(insufficient.need - insufficient.have)} {tk.native}</span>
                 </li>
               </ul>
               {insufficient.degraded && (
@@ -548,8 +533,8 @@ export default function SendPRL() {
           )}
           {composed?.max && !composed.max.exact && (
             <div className="mt-3 rounded-pb border border-warn-line bg-warn-bg p-4 text-sm leading-7 text-warn">
-              With the tip on, sends of 1 PRL or more carry a 1 PRL minimum tip your coins can't
-              cover, so the most you can send is just under 1 PRL. Turn the tip off below to send
+              With the tip on, sends of 1 {tk.native} or more carry a 1 {tk.native} minimum tip your coins can't
+              cover, so the most you can send is just under 1 {tk.native}. Turn the tip off below to send
               everything.
             </div>
           )}
@@ -560,12 +545,12 @@ export default function SendPRL() {
               <p className="mt-1">
                 This amount needs {tooMany.inputsNeeded} coins, but one transaction can spend at
                 most {tooMany.maxInputs}. Your {tooMany.utxoCount} coins hold{" "}
-                {formatGrains(tooMany.spendableGrains)} PRL. Combining them into a few larger
+                {formatGrains(tooMany.spendableGrains)} {tk.native}. Combining them into a few larger
                 coins makes this send possible.
               </p>
               {tooMany.maxSendableGrains > 0n && (
                 <p className="mt-1">
-                  Right now one transaction can send up to {formatGrains(tooMany.maxSendableGrains)} PRL.
+                  Right now one transaction can send up to {formatGrains(tooMany.maxSendableGrains)} {tk.native}.
                 </p>
               )}
               <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -581,11 +566,11 @@ export default function SendPRL() {
 
           {noCoins && (
             <div className="mt-3 rounded-pb border border-danger-line bg-danger-bg p-4 text-sm leading-7 text-danger">
-              <h3 className="text-base font-semibold">No spendable PRL found</h3>
+              <h3 className="text-base font-semibold">No spendable {tk.native} found</h3>
               <p className="mt-1">
                 {noCoins.pendingCount > 0
                   ? `Every coin found (${noCoins.pendingCount}) is already being spent by a transaction this wallet just broadcast. Wait for it to confirm, then rescan.`
-                  : `All ${noCoins.addressesScanned} wallet addresses answered and none holds a coin right now. If you just received PRL it may not be visible yet.`}
+                  : `All ${noCoins.addressesScanned} wallet addresses answered and none holds a coin right now. If you just received ${tk.native} it may not be visible yet.`}
               </p>
               <button className="mt-1 inline-flex min-h-11 items-center underline underline-offset-4" onClick={rescan} disabled={previewQ.isFetching}>
                 Rescan
@@ -620,9 +605,18 @@ export default function SendPRL() {
           )}
 
           {previewQ.isError && !insufficient && !tooMany && !noCoins && !scanIncomplete && !historyIncomplete && (
-            <p className="mt-3 rounded-pb border border-danger-line bg-danger-bg p-4 text-sm leading-7 text-danger break-words [overflow-wrap:anywhere]">
-              Couldn't compose: {(previewQ.error as Error).message}
-            </p>
+            <div role="alert" className="mt-3 rounded-pb border border-danger-line bg-danger-bg p-4 text-sm leading-7 text-danger break-words [overflow-wrap:anywhere]">
+              {previewQ.error instanceof ComposeStalledError
+                ? "The Pearl network stopped answering for over a minute, so this was stopped. Nothing was signed or sent."
+                : withTickers(`Couldn't compose: ${(previewQ.error as Error).message}`)}{" "}
+              <button
+                className="inline-flex min-h-11 items-center underline underline-offset-4"
+                onClick={() => void previewQ.refetch()}
+                disabled={previewQ.isFetching}
+              >
+                Try again
+              </button>
+            </div>
           )}
           {composed && composed.historyIncomplete > 0 && !insufficient && (
             <div className="mt-3 rounded-pb border border-warn-line bg-warn-bg p-4 text-sm leading-7 text-warn">
@@ -661,7 +655,7 @@ export default function SendPRL() {
               {composed.spendableGrains > 0n && (
                 <>
                   {" · "}
-                  <span className="font-mono tabular-nums">{formatGrains(composed.spendableGrains)} PRL</span> across{" "}
+                  <span className="font-mono tabular-nums">{formatGrains(composed.spendableGrains)} {tk.native}</span> across{" "}
                   <span className="font-mono tabular-nums">{composed.spendableUtxoCount}</span> UTXO
                   {composed.spendableUtxoCount === 1 ? "" : "s"} spendable
                 </>
@@ -677,7 +671,7 @@ export default function SendPRL() {
               className="mt-1"
             />
             <span>
-              Include the optional developer tip on this transaction. {TIP_POLICY_TEXT}
+              Include the optional developer tip on this transaction. {withTickers(TIP_POLICY_TEXT)}
               <span className="ml-1 text-xs text-text-3 leading-relaxed">
                 You can turn this off permanently in{" "}
                 <Link to="/settings" className="underline underline-offset-4">Settings</Link>
@@ -692,7 +686,7 @@ export default function SendPRL() {
             This cannot be undone.
           </p>
 
-          {error && <p className="mt-3 rounded-pb border border-danger-line bg-danger-bg p-4 text-sm leading-7 text-danger break-words [overflow-wrap:anywhere]">{error}</p>}
+          {error && <p className="mt-3 rounded-pb border border-danger-line bg-danger-bg p-4 text-sm leading-7 text-danger break-words [overflow-wrap:anywhere]">{withTickers(error)}</p>}
 
           <div className="mt-4 flex gap-2">
             <button onClick={() => setStage("compose")} className="btn-secondary min-w-11" disabled={sending}>
@@ -712,7 +706,7 @@ export default function SendPRL() {
   }
 
   return (
-    <Page title="Send PRL">
+    <Page title={`Send ${tk.native}`}>
       <div className="card flex flex-col gap-5 shadow-slabsm sm:shadow-slab">
         <label className="block">
           <span className="label">Destination address</span>
@@ -755,7 +749,7 @@ export default function SendPRL() {
           </div>
         )}
         <label className="block">
-          <span className="label">Amount (PRL)</span>
+          <span className="label">Amount ({tk.native})</span>
           <div className="flex gap-2">
             <input
               className="input mono break-all min-w-0 flex-1 tabular-nums placeholder:font-sans"
@@ -808,7 +802,7 @@ export default function SendPRL() {
           </div>
         </fieldset>
 
-        {error && <p className="rounded-pb border border-danger-line bg-danger-bg p-4 text-sm leading-7 text-danger break-words [overflow-wrap:anywhere]">{error}</p>}
+        {error && <p className="rounded-pb border border-danger-line bg-danger-bg p-4 text-sm leading-7 text-danger break-words [overflow-wrap:anywhere]">{withTickers(error)}</p>}
 
         <button
           onClick={() => {

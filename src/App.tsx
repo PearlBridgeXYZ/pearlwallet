@@ -1,6 +1,9 @@
 import { useEffect } from "react";
 import { Routes, Route, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { useWallet, AUTO_LOCK_MS, type WalletStatus } from "./state/wallet-store";
+import { sweepOrphanCheckpoints } from "./services/scan-checkpoint";
+import { useTickers } from "./lib/tickers";
+import { startTickerSwitch } from "./services/ticker-switch";
 import { useUI } from "./state/ui-store";
 import { monotonicNow } from "./lib/monotonic";
 import { BTX_UI_ENABLED, btxRouteTarget } from "./lib/features";
@@ -84,10 +87,21 @@ export function routeGuardTarget(
 export default function App() {
   const init = useWallet((s) => s.init);
   const status = useWallet((s) => s.status);
+  // v0.8: no wallet stored → drop scan checkpoints an older build's wipe
+  // may have left behind (it can't see that table).
+  useEffect(() => {
+    if (status === "no-wallet") void sweepOrphanCheckpoints();
+  }, [status]);
   const lock = useWallet((s) => s.lock);
   const touch = useWallet((s) => s.touch);
   const theme = useUI((s) => s.theme);
   const ethEnabled = useUI((s) => s.ethEnabled);
+  // v0.8.1: asset names follow the wrapped token's on-chain symbol()
+  // (WPRL -> WPEARL renames both assets). Subscribing here re-renders every
+  // page when they change. The check reads Ethereum, so it only runs while
+  // the Ethereum features are on; otherwise the last known names stay.
+  useTickers();
+  useEffect(() => (ethEnabled ? startTickerSwitch() : undefined), [ethEnabled]);
   const multisigEnabled = useUI((s) => s.multisigEnabled);
   const offlineSigningEnabled = useUI((s) => s.offlineSigningEnabled);
   const btxEnabled = useUI((s) => s.btxEnabled);

@@ -4,6 +4,7 @@ import { useWallet } from "../../state/wallet-store";
 import mark from "../assets/brand/pearlbridge-mark.svg";
 import LandingPage from "./landing/LandingPage";
 import WalletActions from "./landing/WalletActions";
+import { tk } from "../../lib/tickers";
 
 export default function Splash() {
   const status = useWallet((s) => s.status);
@@ -50,7 +51,7 @@ export default function Splash() {
         <div className="mx-auto max-w-md text-center">
           <img src={mark} alt="" width="64" height="64" className="mx-auto mb-6" />
           <h1 className="text-3xl font-semibold tracking-tight">PearlWallet</h1>
-          <p className="mb-8 mt-3 text-text-2">Your keys. Your browser. Your PRL.</p>
+          <p className="mb-8 mt-3 text-text-2">Your keys. Your browser. Your {tk.native}.</p>
           <WalletActions />
         </div>
       </main>

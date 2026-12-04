@@ -8,6 +8,7 @@ import { useUI } from "../../state/ui-store";
 import { btxSurfaceOn } from "../../lib/features";
 import { prlIncompleteNote, useWalletBalances } from "../hooks/useWalletBalances";
 import { formatGrains, formatWei, formatWprl, formatUSD } from "../../lib/format";
+import { tk } from "../../lib/tickers";
 
 export default function Dashboard() {
   const addresses = useWallet((s) => s.addresses);
@@ -76,15 +77,15 @@ export default function Dashboard() {
           </div>
         )}
         <UpdatedAgo at={b.prl.updatedAt} />
-        <p className="dashboard-scope">PRL + WPRL in USD. ETH for network fees is shown separately.</p>
+        <p className="dashboard-scope">{tk.native} + {tk.wrapped} in USD. ETH for network fees is shown separately.</p>
         <div className="dashboard-assets">
           <div className="dashboard-asset">
-            <h2>PRL</h2>
+            <h2>{tk.native}</h2>
             <div className="dashboard-asset-detail">
               <div className="dashboard-amount">
                 {b.prl.value !== null ? <span className="font-mono tabular-nums">{formatGrains(b.prl.value)}</span> : b.prl.status === "error" ? "Unavailable" : b.prl.status === "loading" ? (
                   <span role="status" className="block">
-                    <span className="sr-only">Loading PRL balance</span>
+                    <span className="sr-only">Loading {tk.native} balance</span>
                     <span aria-hidden="true" className="ml-auto block h-6 w-28 max-w-full animate-pulse motion-reduce:animate-none rounded-pb bg-surface-3" />
                   </span>
                 ) : "—"}
@@ -117,12 +118,12 @@ export default function Dashboard() {
           {ethEnabled && (
             <>
               <div className="dashboard-asset">
-                <h2>WPRL</h2>
+                <h2>{tk.wrapped}</h2>
                 <div className="dashboard-asset-detail">
                   <div className="dashboard-amount">
                     {b.wprl?.value != null ? <span className="font-mono tabular-nums">{formatWprl(b.wprl.value)}</span> : b.wprl?.status === "error" ? "Unavailable" : b.wprl?.status === "loading" ? (
                       <span role="status" className="block">
-                        <span className="sr-only">Loading WPRL balance</span>
+                        <span className="sr-only">Loading {tk.wrapped} balance</span>
                         <span aria-hidden="true" className="ml-auto block h-6 w-28 max-w-full animate-pulse motion-reduce:animate-none rounded-pb bg-surface-3" />
                       </span>
                     ) : "—"}
@@ -161,7 +162,7 @@ export default function Dashboard() {
                     </div>
                   )}
                   {b.wprl?.value != null && b.wprl.value > 0n && b.eth?.value === 0n && b.eth.status === "ok" && !b.eth.stale && (
-                    <div className="mt-1 text-xs text-warn">Add ETH to cover WPRL network fees.</div>
+                    <div className="mt-1 text-xs text-warn">Add ETH to cover {tk.wrapped} network fees.</div>
                   )}
                 </div>
               </div>
@@ -174,13 +175,13 @@ export default function Dashboard() {
             <details className="dashboard-send">
               <summary className="bracket-button" aria-label="Send">[ SEND ]</summary>
               <nav className="dashboard-send-options" aria-label="Send an asset">
-                <Link to="/send/prl">Send PRL</Link>
-                <Link to="/send/wprl">Send WPRL</Link>
+                <Link to="/send/prl">Send {tk.native}</Link>
+                <Link to="/send/wprl">Send {tk.wrapped}</Link>
                 <Link to="/send/eth">Send ETH</Link>
               </nav>
             </details>
           ) : (
-            <Link to="/send/prl" className="bracket-button" aria-label="Send PRL">[ SEND ]</Link>
+            <Link to="/send/prl" className="bracket-button" aria-label={`Send ${tk.native}`}>[ SEND ]</Link>
           )}
           <Link to="/receive" className="bracket-button" aria-label="Receive">[ RECEIVE ]</Link>
           {ethEnabled && <Link to="/bridge" className="bracket-button" aria-label="Bridge">[ BRIDGE ]</Link>}

@@ -7,6 +7,12 @@ import { dataUrl } from "../../lib/qr";
 import { copyWithAutoClear } from "../../lib/clipboard";
 import { useQuery } from "@tanstack/react-query";
 import { cryptoWorker } from "../../crypto/worker-client";
+import { tk } from "../../lib/tickers";
+
+// Display name for a receive tab id (ids stay stable; names follow the tickers).
+function assetLabel(id: string): string {
+  return id === "prl" ? tk.native : id === "wprl" ? tk.wrapped : id.toUpperCase();
+}
 
 type Tab = "prl" | "wprl" | "btx";
 
@@ -93,7 +99,7 @@ export default function Receive() {
                 : "min-h-11 min-w-16 rounded-pb px-4 py-2 text-text-3 hover:text-heading"
             }
           >
-            PRL
+            {tk.native}
           </button>
           {ethEnabled && (
             <button
@@ -106,7 +112,7 @@ export default function Receive() {
                   : "min-h-11 min-w-16 rounded-pb px-4 py-2 text-text-3 hover:text-heading"
               }
             >
-              WPRL
+              {tk.wrapped}
             </button>
           )}
           {btxOn && (
@@ -130,7 +136,7 @@ export default function Receive() {
         {qr ? (
           <img
             src={qr}
-            alt={`${tab.toUpperCase()} receive address QR code`}
+            alt={`${assetLabel(tab)} receive address QR code`}
             className="h-auto w-64 max-w-full border border-line bg-white p-2"
           />
         ) : (
@@ -161,7 +167,7 @@ export default function Receive() {
             </button>
           </div>
           <p className="mt-2 text-sm leading-6 text-text-2">
-            These Pearl addresses belong to the same wallet. Any of them can receive PRL;
+            These Pearl addresses belong to the same wallet. Any of them can receive {tk.native};
             PearlWallet combines their balances. Select a number to show its QR code above.
           </p>
           {showAll ? (
@@ -189,9 +195,9 @@ export default function Receive() {
       ) : null}
 
       <p className="mt-6 border-l-2 border-warn-line bg-warn-bg p-4 text-sm leading-6 text-warn">
-        Only send {tab.toUpperCase()} to this address.{" "}
+        Only send {assetLabel(tab)} to this address.{" "}
         {tab === "wprl"
-          ? "This is an Ethereum address — sending other ERC-20s to it works (you'll see them in a block explorer), but the wallet only tracks WPRL."
+          ? `This is an Ethereum address — sending other ERC-20s to it works (you'll see them in a block explorer), but the wallet only tracks ${tk.wrapped}.`
           : tab === "prl"
           ? "Pearl L1 only — do not send other assets."
           : null}

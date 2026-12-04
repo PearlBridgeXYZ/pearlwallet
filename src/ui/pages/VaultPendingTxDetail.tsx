@@ -18,6 +18,7 @@ import {
 import { formatGrains } from "../../lib/format";
 import type { VaultRecord, VaultPendingTxRecord } from "../../storage/db";
 import { vaultSignErrorMessage } from "../vault-messages";
+import { tk } from "../../lib/tickers";
 
 // VaultPendingTxDetail — open one drafting/ready/broadcast PSBT, show
 // signer progress, sign with our own key, paste-back an externally-
@@ -271,11 +272,11 @@ export default function VaultPendingTxDetail() {
           </div>
           <div className="flex justify-between">
             <dt className="text-text-3">Amount</dt>
-            <dd>{formatGrains(BigInt(pending.preview.amountGrains))} PRL</dd>
+            <dd>{formatGrains(BigInt(pending.preview.amountGrains))} {tk.native}</dd>
           </div>
           <div className="flex justify-between">
             <dt className="text-text-3">Fee (preview)</dt>
-            <dd>{formatGrains(BigInt(pending.preview.feeGrains))} PRL</dd>
+            <dd>{formatGrains(BigInt(pending.preview.feeGrains))} {tk.native}</dd>
           </div>
           {liveInfo && !liveInfo.feeUnknown && (
             <div className="flex justify-between">
@@ -287,13 +288,13 @@ export default function VaultPendingTxDetail() {
                     : "font-semibold text-danger"
                 }
               >
-                {formatGrains(liveInfo.feeGrains)} PRL
+                {formatGrains(liveInfo.feeGrains)} {tk.native}
               </dd>
             </div>
           )}
           <div className="flex justify-between">
             <dt className="text-text-3">Change back to vault</dt>
-            <dd>{formatGrains(BigInt(pending.preview.changeGrains))} PRL</dd>
+            <dd>{formatGrains(BigInt(pending.preview.changeGrains))} {tk.native}</dd>
           </div>
           <div className="flex justify-between">
             <dt className="text-text-3">Inputs</dt>

@@ -154,9 +154,11 @@ describe("helpers", () => {
     expect(parseRetryAfterMs("Wed, 07 Oct 2026 00:00:02 GMT", now)).toBe(2_000);
   });
 
-  it("production tuning stays under the measured origin limit (≈1 r/s, burst ≈10)", () => {
-    expect(DEFAULT_PEARL_RPC_TUNING.ratePerSec).toBeLessThan(1);
-    expect(DEFAULT_PEARL_RPC_TUNING.burst).toBeLessThan(10);
+  it("production tuning stays at or under half the origin limit (5 r/s, burst 100 per IP since 2026-10-12)", () => {
+    expect(DEFAULT_PEARL_RPC_TUNING.ratePerSec).toBe(2.5);
+    expect(DEFAULT_PEARL_RPC_TUNING.burst).toBe(20);
+    // Half the origin's 5 r/s sustained and well under its burst of 100.
+    expect(DEFAULT_PEARL_RPC_TUNING.ratePerSec * 2).toBeLessThanOrEqual(5);
     expect(DEFAULT_PEARL_RPC_TUNING.retryBudgetMs).toBeLessThanOrEqual(20_000);
     expect(DEFAULT_PEARL_RPC_TUNING.scanConcurrency).toBeGreaterThanOrEqual(2);
     expect(DEFAULT_PEARL_RPC_TUNING.scanConcurrency).toBeLessThanOrEqual(3);
@@ -196,7 +198,10 @@ describe("callPearlRpc backoff (production tuning, fake timers)", () => {
     const p = callPearlRpc<number>("getblockcount", []);
     await vi.advanceTimersByTimeAsync(5_000);
     await p;
-    expect(at[1]! - at[0]!).toBe(250);
+    // v0.8: a 503 also drains the shared bucket, so a retry waits for
+    // max(backoff, one token at ratePerSec): 250 ms backoff vs 400 ms
+    // refill at 2.5 req/s, then 500 ms backoff (token already back).
+    expect(at[1]! - at[0]!).toBe(Math.max(250, 1000 / DEFAULT_PEARL_RPC_TUNING.ratePerSec));
     expect(at[2]! - at[1]!).toBe(500);
   });
 
@@ -589,15 +594,17 @@ describe("activity — newest first via the shared client", () => {
       return ok([]);
     }));
     stubEth();
-    const pool = Array.from({ length: 12 }, (_, i) => `prl1pADDR${i}`);
+    // More addresses than the burst, so the lanes actually compete.
+    const n = DEFAULT_PEARL_RPC_TUNING.burst + 12;
+    const pool = Array.from({ length: n }, (_, i) => `prl1pADDR${i}`);
     const act = fetchActivity(pool, ETH_ADDR, "mainnet", 10);
     const bal = scanPrlPool(pool);
     await vi.advanceTimersByTimeAsync(60_000);
     await Promise.all([act, bal]);
-    expect(log.filter((x) => x === "bal").length).toBe(12);
+    expect(log.filter((x) => x === "bal").length).toBe(n);
     // Addresses whose complete history the balance walk already saw are
     // not fetched again by activity (shared scan).
-    expect(log.filter((x) => x === "act").length).toBeLessThan(12);
+    expect(log.filter((x) => x === "act").length).toBeLessThan(n);
     // Once the burst is spent, no activity request is served while a
     // balance request is waiting: the last balance request comes before
     // the bulk of the activity requests.

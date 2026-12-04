@@ -6,6 +6,7 @@ import type { KeystoreBlobJSON } from "../../storage/db";
 import { cryptoWorker } from "../../crypto/worker-client";
 import { passwordAcceptable, passwordStrength } from "../../lib/validate";
 import TopBar from "../components/TopBar";
+import { tk } from "../../lib/tickers";
 
 type Step = "generate" | "verify" | "password" | "done";
 
@@ -371,7 +372,7 @@ export default function OnboardingCreate() {
           <div className="break-all font-mono">{addresses?.pearl}</div>
         </div>
         <div>
-          <div className="text-xs text-text-3">Your Ethereum address (for WPRL)</div>
+          <div className="text-xs text-text-3">Your Ethereum address (for {tk.wrapped})</div>
           <div className="break-all font-mono">{addresses?.eth}</div>
         </div>
       </div>

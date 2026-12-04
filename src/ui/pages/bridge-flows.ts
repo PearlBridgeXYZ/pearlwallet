@@ -32,6 +32,7 @@ import type { BridgeCrossingRecord } from "../../storage/db";
 import type { EthNetwork } from "../../chains/ethereum/network";
 import { ethRefusalMessage, ethUnknownMessage, ethUnresolvedMessage, type EthUnknownState } from "../components/EthBroadcastUnknown";
 import { recordEthUnknown } from "../../state/eth-unknown";
+import { tk } from "../../lib/tickers";
 
 // ── Wrap ────────────────────────────────────────────────────────────────
 
@@ -197,13 +198,13 @@ async function runUnwrap(
     }
     // Burning more WPRL than held reverts AFTER an approve's gas is spent
     // (audit C1); over the daily cap the contract reverts too (audit C6).
-    if (balance < amount) throw new Error("You don't have that much WPRL.");
+    if (balance < amount) throw new Error(`You don't have that much ${tk.wrapped}.`);
     if (!q2.withinDailyCap) throw new Error("Amount exceeds today's remaining burn capacity — try a smaller amount.");
     if (allowance < amount) {
       // The reviewed gas covered no approval: review again.
       const approveWei = gas.approveWei;
       if (approveWei === null) {
-        throw new Error("Your WPRL approval changed since the review — enter the amount again to review the gas.");
+        throw new Error(`Your ${tk.wrapped} approval changed since the review — enter the amount again to review the gas.`);
       }
       view.setBusy("approving");
       // Exact-amount approval (not infinite): the allowance dies with this

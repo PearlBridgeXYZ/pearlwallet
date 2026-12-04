@@ -397,7 +397,9 @@ describe("activity scan cancellation stops viem's retry/fallback stack (D1)", ()
     // gets the cancellation guard.
     // R2 FY6: plus one single-attempt client for its post-error lookups by
     // hash (no signal either), so eth-tx.ts has exactly two such calls.
-    expect([...withOpts].sort()).toEqual(["services/activity.ts", "services/eth-tx.ts", "services/eth-tx.ts"]);
+    // v0.8.1: the read-only symbol() check (services/ticker-switch.ts) also
+    // passes a cancellation signal; it reads a name, never value.
+    expect([...withOpts].sort()).toEqual(["services/activity.ts", "services/eth-tx.ts", "services/eth-tx.ts", "services/ticker-switch.ts"]);
     const ethTxSrc = fs.readFileSync(path.join(root, "services/eth-tx.ts"), "utf8");
     expect(ethTxSrc.match(/ethClient\(network, \{\s*observe:/g)?.length).toBe(1);
     expect(ethTxSrc.match(/ethClient\(network, \{ singleAttemptTimeoutMs: timeoutMs \}\)/g)?.length).toBe(1);

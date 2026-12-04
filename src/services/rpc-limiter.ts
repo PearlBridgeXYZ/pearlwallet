@@ -1,10 +1,11 @@
 // Shared request pacing for the public Pearl RPC.
 //
-// The origin in front of rpc.pearlbridge.xyz rate-limits per client at
-// about 1 request/second sustained with a burst of about 10 (measured
-// 2026-10-07; beyond that nginx answers 503). The wallet paces itself at
-// 0.9 req/s with a burst of 8 (DEFAULT_PEARL_RPC_TUNING in pearl-rpc.ts,
-// which records the measurement). Every Pearl RPC request the
+// The origin in front of rpc.pearlbridge.xyz rate-limits per client IP at
+// 5 requests/second sustained with a burst of 100 (since 2026-10-12;
+// beyond that nginx answers 503). The wallet paces itself at 2.5 req/s
+// with a burst of 20 (DEFAULT_PEARL_RPC_TUNING in pearl-rpc.ts, which
+// records the measurements). A 503/429 drains the bucket (drain()), so
+// a busy origin sees the sustained rate only, not further bursts. Every Pearl RPC request the
 // wallet makes — balance walk pages, activity pages, Send's UTXO walk,
 // broadcasts — draws from ONE module-level token bucket so independent
 // scans can never add up to more than the budget.
@@ -54,6 +55,13 @@ export class TokenBucket {
     this.now = opts.now ?? (() => Date.now());
     this.tokens = opts.burst;
     this.last = this.now();
+  }
+
+  /** Spends every token: after an origin rate-limit answer the next
+   *  requests go out at the sustained rate only. */
+  drain(): void {
+    this.refill();
+    this.tokens = 0;
   }
 
   /** Number of callers currently waiting for a token. */

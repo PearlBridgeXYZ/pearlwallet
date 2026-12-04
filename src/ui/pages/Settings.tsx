@@ -10,9 +10,11 @@ import { useWallet } from "../../state/wallet-store";
 import { useUI } from "../../state/ui-store";
 import { BTX_UI_ENABLED } from "../../lib/features";
 import { pearlParams } from "../../chains/pearl/network";
+import { clearScanCheckpoints } from "../../services/scan-checkpoint";
 import { TIP_POLICY_TEXT } from "../../chains/pearl/tip";
 import { ETH_RPC_PRESETS } from "../../chains/ethereum/network";
 import { passwordAcceptable } from "../../lib/validate";
+import { tk, withTickers } from "../../lib/tickers";
 
 // Auto-mask exported mnemonic after this many seconds so a phrase left
 // onscreen during a coffee break stops being a shoulder-surf target.
@@ -54,6 +56,7 @@ export default function Settings() {
   const defaultEthRpcUrl = "https://ethereum-rpc.publicnode.com";
   const [rpcDraft, setRpcDraft] = useState(pearlRpcOverride);
   const [rpcStatus, setRpcStatus] = useState<string | null>(null);
+  const [scanCacheStatus, setScanCacheStatus] = useState<string | null>(null);
   const [ethRpcDraft, setEthRpcDraft] = useState(ethRpcOverride);
   const [ethRpcStatus, setEthRpcStatus] = useState<string | null>(null);
   const [btxRpcDraft, setBtxRpcDraft] = useState(btxRpcOverride);
@@ -325,7 +328,7 @@ export default function Settings() {
 
       <section className="card mb-6">
         <h2 className="border-b border-line pb-3 text-lg font-semibold">Device access</h2>
-        <p className="mt-3 text-sm leading-7 text-text-2">Lock this wallet when you step away. It also locks automatically after five minutes of inactivity.</p>
+        <p className="mt-3 text-sm leading-7 text-text-2">Lock this wallet when you step away. It also locks automatically after 15 minutes of inactivity.</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             disabled={status !== "unlocked"}
@@ -463,12 +466,36 @@ export default function Settings() {
           </button>
         </div>
         {rpcStatus && <p className="mt-3 text-sm leading-7 text-text-2">{rpcStatus}</p>}
+        <h3 className="mt-6 text-sm font-semibold">Saved scan progress</h3>
+        <p className="mt-2 text-sm leading-7 text-text-2">
+          To load faster, this browser remembers how far it has read each address's history and
+          reads only newer transactions next time. Only transactions at least 10 blocks deep are kept.
+          Each load checks that the last saved transaction is still in the same block, and every
+          address is read again from the start at least every 30 days. The saved data comes from your
+          RPC endpoint like everything else. Clear it if a balance looks wrong: the next scan then reads every
+          address from the start.
+        </p>
+        <div className="mt-3">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              clearScanCheckpoints().then(
+                () => setScanCacheStatus("Cleared. The next scan reads every address from the start."),
+                () => setScanCacheStatus("Couldn't clear the saved scan progress in this browser."),
+              );
+            }}
+          >
+            Clear saved scan progress
+          </button>
+        </div>
+        {scanCacheStatus && <p className="mt-3 text-sm leading-7 text-text-2">{scanCacheStatus}</p>}
       </section>
 
       <section className="card mb-6 border-line-strong">
         <h2 className="border-b border-line pb-3 text-lg font-semibold">Ethereum and bridging</h2>
         <p className="mt-3 text-sm leading-7 text-text-2">
-          Enable WPRL, ETH and PearlBridge. Turn this off for a Pearl-only
+          Enable {tk.wrapped}, ETH and PearlBridge. Turn this off for a Pearl-only
           view with no Ethereum balance lookups. Enabled by default.
         </p>
         <p className="mt-2 text-xs leading-6 text-text-3">
@@ -481,12 +508,12 @@ export default function Settings() {
             checked={ethEnabled}
             onChange={(e) => setEthEnabled(e.target.checked)}
           />
-          Show WPRL, ETH and Bridge
+          Show {tk.wrapped}, ETH and Bridge
         </label>
         <p className="mt-3 text-sm leading-7 text-text-2">
           Status:{" "}
           {ethEnabled
-            ? "Ethereum on — WPRL, ETH and Bridge are visible"
+            ? `Ethereum on — ${tk.wrapped}, ETH and Bridge are visible`
             : "Ethereum off — Pearl-only view"}
         </p>
       </section>
@@ -635,7 +662,7 @@ export default function Settings() {
       <section className="card mb-6">
         <h2 className="border-b border-line pb-3 text-lg font-semibold">Combine small coins</h2>
         <p className="mt-3 text-sm leading-7 text-text-2">
-          Many small PRL coins (for example mining payouts) make sends larger, and one
+          Many small {tk.native} coins (for example mining payouts) make sends larger, and one
           transaction can spend at most 500 of them. Combine them into a few large coins at
           your own address. Only the network fee is spent, no tip.
         </p>
@@ -687,7 +714,7 @@ export default function Settings() {
       <section className="card mb-6">
         <h2 className="border-b border-line pb-3 text-lg font-semibold">Optional developer tip</h2>
         <p className="mt-3 text-sm leading-7 text-text-2">
-          PRL sends can include a tip to support development. {TIP_POLICY_TEXT}{" "}
+          {tk.native} sends can include a tip to support development. {withTickers(TIP_POLICY_TEXT)}{" "}
           The tip is on by default and is shown in the send preview.
         </p>
         <p className="mt-2 text-xs leading-6 text-text-3">
@@ -700,7 +727,7 @@ export default function Settings() {
             checked={tipEnabled}
             onChange={(e) => setTipEnabled(e.target.checked)}
           />
-          Enable tip on outgoing PRL transactions (default on)
+          Enable tip on outgoing {tk.native} transactions (default on)
         </label>
         <p className="mt-3 text-sm leading-7 text-text-2">
           Status:{" "}

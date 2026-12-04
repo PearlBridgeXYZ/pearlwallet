@@ -17,6 +17,7 @@ import {
 import { fetchEthBalanceWei } from "../../services/balances";
 import { ethTxExplorerUrl } from "../../chains/ethereum/network";
 import EthBroadcastUnknown, { ethRefusalMessage, ethUnknownBlocksSend, ethUnresolvedMessage, useEthUnknown } from "../components/EthBroadcastUnknown";
+import { tk } from "../../lib/tickers";
 
 const GAS_BY_TIER: Record<FeeTier, string> = {
   low: "1 gwei",
@@ -298,7 +299,7 @@ export default function SendETH() {
       <div className="card flex flex-col gap-5 shadow-slabsm sm:shadow-slab">
         <p className="text-xs text-text-3 leading-relaxed break-words">
           Send native ETH from your wallet's Ethereum address. Useful for
-          funding gas before a WPRL transfer or moving ETH out.
+          funding gas before a {tk.wrapped} transfer or moving ETH out.
         </p>
         <label className="block">
           <span className="label">Destination address or ENS name</span>

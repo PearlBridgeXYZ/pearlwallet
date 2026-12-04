@@ -4,6 +4,7 @@ import AsciiPearl from "./AsciiPearl";
 import WalletActions from "./WalletActions";
 import WalletGuide from "./WalletGuide";
 import "./landing.css";
+import { tk } from "../../../lib/tickers";
 
 const SOURCE = "https://github.com/PearlBridgeXYZ/pearlwallet";
 
@@ -17,7 +18,7 @@ export default function LandingPage() {
           <h1 id="landing-title">pearlwallet<span className="landing-cursor" aria-hidden="true">_</span></h1>
           <div className="landing-copy">
             <p>your keys stay in your browser.</p>
-            <p>PRL on Pearl. WPRL + ETH on Ethereum.</p>
+            <p>{tk.native} on Pearl. {tk.wrapped} + ETH on Ethereum.</p>
             <p>bridge built in.</p>
             <p>open source. non-custodial.</p>
           </div>
